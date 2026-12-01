@@ -4081,6 +4081,21 @@ let guildCommitJson =
     "\"status\":\"approved\",\"guild\":{\"handle\":\"ops\",\"name\":\"Ops Room\",\"emoji\":\"🚨\",\"icon_url\":null}"
   )
 
+let joinedGuildCommitJson =
+  commitJson.Replace(
+    "\"status\":\"approved\"",
+    "\"status\":\"approved\",\"joined_guild\":\"rust\""
+  )
+
+let nullJoinedGuildCommitJson =
+  commitJson.Replace(
+    "\"status\":\"approved\"",
+    "\"status\":\"approved\",\"joined_guild\":null"
+  )
+
+let joinedGuildsJson =
+  """{"data":[{"handle":"rust","name":"Rust","emoji":"🦀","icon_url":null,"missed_commits":7,"read_from":"2026-04-10T12:30:00+00:00","html_url":"https://dev-null.sh/g/rust"},{"handle":"go","name":"Go","emoji":"🐹","icon_url":"https://dev-null.sh/g/go/icon?v=1","missed_commits":0,"read_from":"2026-04-11T08:00:00Z","html_url":"https://dev-null.sh/g/go"}]}"""
+
 let guildApiTests =
   testList "Api.guilds" [
     testAsync "a directory page becomes rows carrying the viewer's state" {
@@ -4282,4 +4297,137 @@ let guildApiTests =
           "the server's message"
       | other -> failtestf "expected a guild_paused refusal: %A" other
     }
+
+    testAsync "joined guilds decode rows with icon, missed count, and watermark" {
+      let http = CapturingHttp(ok joinedGuildsJson)
+
+      let request: Guilds.JoinedRequest = { KeyFile = "key-file" }
+
+      let! (result: Result<JoinedGuild list, TestError>) =
+        Guilds.joined(envFor http, request)
+
+      match result with
+      | Ok guilds ->
+        Expect.equal 2 guilds.Length "rows"
+
+        let rust = guilds |> List.head
+        Expect.equal "rust" rust.Handle "handle"
+        Expect.equal "Rust" rust.Name "name"
+        Expect.equal "🦀" rust.Emoji "emoji"
+        Expect.equal None rust.IconUrl "null icon"
+        Expect.equal 7 rust.MissedCommits "missed commits"
+
+        Expect.equal
+          (DateTimeOffset.Parse "2026-04-10T12:30:00+00:00")
+          rust.ReadFrom
+          "read watermark"
+
+        Expect.equal "https://dev-null.sh/g/rust" rust.HtmlUrl "html url"
+
+        let go = guilds |> List.item 1
+        Expect.equal "go" go.Handle "second handle"
+
+        Expect.equal
+          (Some "https://dev-null.sh/g/go/icon?v=1")
+          go.IconUrl
+          "icon url"
+
+        Expect.equal 0 go.MissedCommits "zero missed commits"
+
+        Expect.equal
+          (DateTimeOffset.Parse "2026-04-11T08:00:00Z")
+          go.ReadFrom
+          "utc z watermark"
+
+        let sent = http.Requests |> List.exactlyOne
+        Expect.equal "GET" sent.Method "method"
+        Expect.equal "/api/v1/me/guilds" sent.Target "target"
+      | Error error -> failtestf "%A" error
+    }
+
+    testAsync "joined guilds surfaces 404 through Refused" {
+      let http = CapturingHttp(refused 404 "{\"message\":\"Not Found\"}")
+
+      let request: Guilds.JoinedRequest = { KeyFile = "key-file" }
+
+      let! (result: Result<JoinedGuild list, TestError>) =
+        Guilds.joined(envFor http, request)
+
+      match result with
+      | Error(Refused(404, None, message)) ->
+        Expect.equal "Not Found" message "message"
+      | other -> failtestf "expected 404 refusal: %A" other
+    }
+
+    testAsync "markRead sends PUT to the guild read endpoint and accepts 204" {
+      let noContent: Result<HttpResponse, TransportFailure> =
+        Ok {
+          Status = 204
+          Headers = []
+          Body = ""
+        }
+
+      let http = CapturingHttp noContent
+
+      let request: Guilds.MarkReadRequest = {
+        KeyFile = "key-file"
+        Handle = "rust"
+      }
+
+      let! (result: Result<unit, TestError>) =
+        Guilds.markRead(envFor http, request)
+
+      match result with
+      | Ok() ->
+        let sent = http.Requests |> List.exactlyOne
+        Expect.equal "PUT" sent.Method "method"
+        Expect.equal "/api/v1/guilds/rust/read" sent.Target "target"
+        Expect.equal "" (bodyText sent) "empty body"
+      | Error error -> failtestf "%A" error
+    }
+
+    testAsync "markRead surfaces 404 through Refused" {
+      let http = CapturingHttp(refused 404 "{\"message\":\"Not Found\"}")
+
+      let request: Guilds.MarkReadRequest = {
+        KeyFile = "key-file"
+        Handle = "missing"
+      }
+
+      let! (result: Result<unit, TestError>) =
+        Guilds.markRead(envFor http, request)
+
+      match result with
+      | Error(Refused(404, None, message)) ->
+        Expect.equal "Not Found" message "message"
+      | other -> failtestf "expected 404 refusal: %A" other
+    }
+
+    testCase
+      "commit decodes joined_guild when present, null, or omitted"
+      (fun () ->
+        let page =
+          CommitNode.decodePage(
+            pageOf(
+              joinedGuildCommitJson
+              + ","
+              + nullJoinedGuildCommitJson
+              + ","
+              + commitJson
+            )
+          )
+
+        match page with
+        | Ok page ->
+          let joinedGuilds =
+            page.Items
+            |> List.map(function
+              | LiveCommit commit -> commit.JoinedGuild
+              | Tombstone _ -> failtest "expected live commits")
+
+          Expect.equal
+            [ Some "rust"; None; None ]
+            joinedGuilds
+            "present, null, omitted"
+        | Error failure -> failtestf "%A" failure)
   ]

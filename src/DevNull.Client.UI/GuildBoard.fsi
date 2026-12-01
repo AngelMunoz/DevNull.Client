@@ -1,5 +1,6 @@
 module DevNull.Client.GuildBoard
 
+open System
 open DevNull.Client.Core.ApiTypes
 open DevNull.Client.Errors
 
@@ -82,3 +83,11 @@ module GuildBoard =
   /// Each row carries its pinned fact, so a surface draws its own
   /// marker on the rows that ask for one.
   val ordered: state: BoardState -> (CommitNode * bool) list
+
+  /// Scans non-pinned commits in display order for the first commit at
+  /// or before `readFrom`. Returns its id only when at least one
+  /// strictly preceding commit was authored by someone other than
+  /// `viewerHandle`; otherwise `None`.
+  val firstReadCommitId:
+    commits: CommitNode list * readFrom: DateTimeOffset * viewerHandle: string ->
+      string option

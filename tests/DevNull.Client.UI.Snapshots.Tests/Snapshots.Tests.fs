@@ -3907,4 +3907,64 @@ let captureTests =
           handle.Dispose())
     }
 
+    testAsync "g1-website-following-joined-guilds" {
+      let api = joinedGuildsApi()
+      let! window = startShell(signedInStore(), api :> IHttp)
+
+      do!
+        onUiAsync(fun () ->
+          window.Width <- 1440.0
+          window.Height <- 900.0)
+
+      let! sidebarShown = seesVisible(window, "Your guilds")
+      Expect.isTrue sidebarShown "Your guilds never rendered"
+
+      let! badgeShown = seesVisible(window, "99+")
+      Expect.isTrue badgeShown "99+ badge never rendered"
+
+      do! clickWhenShown(window, "Following")
+
+      let! attributionShown = seesVisible(window, "because you joined")
+      Expect.isTrue attributionShown "because you joined never rendered"
+
+      do! settleAsync()
+
+      let! path = captureAsync("G1/g1-website-following-joined-guilds", window)
+      let bytes = IO.File.ReadAllBytes(path)
+      Expect.isTrue (bytes.Length > 1000) "the frame saved real pixels"
+
+      do! onUiAsync(fun () -> window.Close())
+    }
+
+    testAsync "g1-website-guild-board-unseen" {
+      let api = joinedGuildsApi()
+      let! window = startShell(signedInStore(), api :> IHttp)
+
+      do!
+        onUiAsync(fun () ->
+          window.Width <- 1440.0
+          window.Height <- 900.0)
+
+      let! rustShown = seesVisible(window, "Rustaceans")
+      Expect.isTrue rustShown "Rustaceans sidebar row never rendered"
+
+      do! clickNamed(window, "JoinedGuildRow_rust")
+
+      let! unseenShown = seesVisible(window, "↑ new since your last visit")
+      Expect.isTrue unseenShown "unseen divider never rendered"
+
+      let! readCommitShown =
+        seesVisible(window, "First read commit from yesterday.")
+
+      Expect.isTrue readCommitShown "first read commit never rendered"
+
+      do! settleAsync()
+
+      let! path = captureAsync("G1/g1-website-guild-board-unseen", window)
+      let bytes = IO.File.ReadAllBytes(path)
+      Expect.isTrue (bytes.Length > 1000) "the frame saved real pixels"
+
+      do! onUiAsync(fun () -> window.Close())
+    }
+
   ]

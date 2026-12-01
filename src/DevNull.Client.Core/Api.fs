@@ -1168,6 +1168,10 @@ module Guilds =
     Page: int
   }
 
+  type JoinedRequest = { KeyFile: string }
+
+  type MarkReadRequest = { KeyFile: string; Handle: string }
+
   let list(env, request: ListRequest) =
     let target =
       Internal.withQuery(
@@ -1207,6 +1211,33 @@ module Guilds =
         Body = ""
         Headers = []
         Decode = ApiTypes.Guilds.decodeBoard
+      }
+    )
+
+  let joined(env, request: JoinedRequest) =
+    Internal.sendSigned(
+      env,
+      {
+        KeyFile = request.KeyFile
+        Method = "GET"
+        Target = "/api/v1/me/guilds"
+        Body = ""
+        Headers = []
+        Decode = ApiTypes.Guilds.decodeJoined
+      }
+    )
+
+  let markRead(env, request: MarkReadRequest) =
+    Internal.sendSigned(
+      env,
+      {
+        KeyFile = request.KeyFile
+        Method = "PUT"
+        Target =
+          "/api/v1/guilds/" + Uri.EscapeDataString request.Handle + "/read"
+        Body = ""
+        Headers = []
+        Decode = Internal.decodeUnit
       }
     )
 

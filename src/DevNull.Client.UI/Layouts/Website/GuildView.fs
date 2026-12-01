@@ -36,6 +36,12 @@ open DevNull.Client.UiClock
 open DevNull.Client.UserSettingsStore
 open Microsoft.Extensions.Logging
 
+[<Struct>]
+type JoinedGuildHooks = {
+  ReadFrom: string -> DateTimeOffset option
+  ClearMissed: string -> unit
+}
+
 type Props<'env
   when 'env :> IProvideClock
   and 'env :> IProvideNonceSource
@@ -54,6 +60,7 @@ type Props<'env
   Session: SignedInSession
   Handle: string
   Nav: INavigable
+  JoinedGuilds: JoinedGuildHooks
 }
 
 module State =
@@ -61,12 +68,15 @@ module State =
   type Model = {
     Board: BoardState
     Now: DateTimeOffset
+    ReadFrom: DateTimeOffset option
+    MarkedRead: bool
   }
 
   type Msg =
     | BoardLoad
     | BoardMore
     | BoardArrived of page: int * Result<GuildBoard, AppError>
+    | MarkReadDone of Result<unit, AppError>
     | ClockTicked of moment: DateTimeOffset
 
   let showPage(props: Props<'env>, page: int) =
@@ -79,10 +89,21 @@ module State =
       }
     )
 
+  let markBoardRead(props: Props<'env>) =
+    Guilds.markRead(
+      props.Env,
+      {
+        KeyFile = props.Session.KeyFile
+        Handle = props.Handle
+      }
+    )
+
   let init (props: Props<'env>) () : Model * Cmd<Msg> =
     {
       Board = GuildBoard.load GuildBoard.empty
       Now = DateTimeOffset.UtcNow
+      ReadFrom = props.JoinedGuilds.ReadFrom props.Handle
+      MarkedRead = false
     },
     Cmd.OfAsync.perform showPage (props, 1) (fun outcome ->
       BoardArrived(1, outcome))
@@ -116,6 +137,8 @@ module State =
 
       { model with Board = next }, cmd
     | BoardArrived(page, outcome) ->
+      let wasWanted = model.Board.Wanted = ValueSome page
+
       match outcome with
       | Ok _ -> ()
       | Error error ->
@@ -126,11 +149,46 @@ module State =
           bounded 300 (describe error)
         )
 
+      let nextBoard = GuildBoard.arrived(model.Board, page, outcome)
+
+      let shouldMark =
+        wasWanted
+        && not model.MarkedRead
+        && match outcome with
+           | Ok arrived -> arrived.Guild.IsJoined
+           | Error _ -> false
+
+      let readFrom =
+        if shouldMark then
+          model.ReadFrom
+          |> Option.orElseWith(fun () ->
+            props.JoinedGuilds.ReadFrom props.Handle)
+        else
+          model.ReadFrom
+
+      let cmd =
+        if shouldMark then
+          props.JoinedGuilds.ClearMissed props.Handle
+          Cmd.OfAsync.perform markBoardRead props MarkReadDone
+        else
+          Cmd.none
+
       {
         model with
-            Board = GuildBoard.arrived(model.Board, page, outcome)
+            Board = nextBoard
+            ReadFrom = readFrom
+            MarkedRead = model.MarkedRead || shouldMark
       },
-      Cmd.none
+      cmd
+    | MarkReadDone(Ok()) -> model, Cmd.none
+    | MarkReadDone(Error error) ->
+      log.LogWarning(
+        "The guild {Handle} was not marked read: {Error}",
+        props.Handle,
+        bounded 300 (describe error)
+      )
+
+      model, Cmd.none
     | ClockTicked moment -> { model with Now = moment }, Cmd.none
 
   let update(props: Props<'env>) = updateCore(loggerOf props, props)
@@ -145,6 +203,7 @@ module State =
 type BoardRow =
   | Pinned of CommitNode
   | Plain of CommitNode
+  | UnseenDivider
 
 let view
   (props: Props<'env>)
@@ -216,6 +275,7 @@ let view
     match item with
     | Pinned node
     | Plain node -> nodeId node
+    | UnseenDivider -> "unseen-divider"
 
   // The identity header the board read answers; the picker the aimed
   // composer offers holds the same guild row. The page's own lifetime
@@ -437,13 +497,37 @@ let view
         |> Observable.distinctUntilChanged
       )
 
+  let viewerHandle = props.Session.Session.User.Handle
+
   // The board's rows in the order the shared `GuildBoard.ordered`
-  // states: the pinned commit leads, its marker above it.
-  let rowsOf(board: BoardState) : BoardRow list =
-    board
-    |> GuildBoard.ordered
-    |> List.map(fun (node, pinned) ->
-      if pinned then Pinned node else Plain node)
+  // states: the pinned commit leads, its marker above it, and the
+  // unseen divider stands above the first read commit when newer
+  // commits from other authors precede it.
+  let rowsOf
+    (board: BoardState, readFrom: DateTimeOffset option)
+    : BoardRow list =
+    let ordered = GuildBoard.ordered board
+
+    let nonPinned =
+      ordered
+      |> List.choose(fun (node, pinned) -> if pinned then None else Some node)
+
+    let firstRead =
+      readFrom
+      |> Option.bind(fun watermark ->
+        GuildBoard.firstReadCommitId(nonPinned, watermark, viewerHandle))
+
+    ordered
+    |> List.collect(fun (node, pinned) ->
+      if pinned then
+        [ Pinned node ]
+      else
+        match firstRead with
+        | Some targetId when nodeId node = targetId -> [
+            UnseenDivider
+            Plain node
+          ]
+        | _ -> [ Plain node ])
 
   let card = CommitCard.feedRow cards
 
@@ -460,10 +544,34 @@ let view
           .Text("Pinned to board")
       )
 
+  let unseenDivider() : Control =
+    let rule() =
+      Border()
+        .Height(1.0)
+        .VerticalAlignment(VerticalAlignment.Center)
+        .Classes(Theme.name Theme.AccentBack)
+        .Opacity(0.35)
+
+    let grid = Grid()
+    grid.Name <- "BoardUnseenDivider"
+    grid.ColumnDefinitions <- ColumnDefinitions("*,Auto,*")
+    grid.Margin <- Thickness(16.0, 10.0, 16.0, 10.0)
+
+    let label =
+      TextBlock()
+        .Classes(Theme.name Theme.Mono, Theme.name Theme.FgAccent)
+        .FontSize(12.0)
+        .Margin(10.0, 0.0, 10.0, 0.0)
+        .VerticalAlignment(VerticalAlignment.Center)
+        .Text("↑ new since your last visit")
+
+    grid.Children(rule().Column(0), label.Column(1), rule().Column(2))
+
   let row(item: BoardRow) : Control =
     match item with
     | Pinned node -> StackPanel().Children(pinnedMarker(), card node)
     | Plain node -> card node
+    | UnseenDivider -> unseenDivider()
 
   Feed.view {
     Header =
@@ -482,7 +590,7 @@ let view
       )
     Items =
       model
-      |> Observable.map(fun current -> rowsOf current.Board)
+      |> Observable.map(fun current -> rowsOf(current.Board, current.ReadFrom))
       |> Observable.distinctUntilChanged
     KeyOf = rowId
     Row = row

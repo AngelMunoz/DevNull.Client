@@ -240,26 +240,33 @@ let guildsPage
       }
   )
 
+[<Struct>]
+type GuildRoute = {
+  Nav: INavigable
+  Context: RouteContext
+  JoinedGuilds: GuildView.JoinedGuildHooks
+}
+
 // One guild's board: the identity card over the board feed the signed
 // API pages, the pinned commit keeping its place.
 let guildPage
   (
     env:
       #IProvideClock & #IProvideNonceSource & #IProvideSigner & #IProvideHttp & #IProvideSession & #IProvideDispatcher & #IProvideUiClock & #IProvideImageCache & #IProvideUserSettings & #IProvideBrowser & #IProvideLogging,
-    nav: INavigable,
-    context: RouteContext
+    route: GuildRoute
   ) : Control =
   signedIn(
     env,
     "Sign in to read the guild.",
     fun session ->
-      match context.GetParam<string> "handle" with
+      match route.Context.GetParam<string> "handle" with
       | ValueSome handle ->
         GuildView.Page {
           Env = env
           Session = session
           Handle = handle
-          Nav = nav
+          Nav = route.Nav
+          JoinedGuilds = route.JoinedGuilds
         }
       | ValueNone -> Status.soon "The guild page needs a handle."
   )
@@ -457,9 +464,11 @@ let searchPage
   )
 
 let build
-  (env:
-    #IProvideClock & #IProvideNonceSource & #IProvideSigner & #IProvidePkceSource & #IProvideMachineName & #IProvideHttp & #IProvideSession & #IProvideUiClock & #IProvideImageCache & #IProvideProfiles & #IProvideTimeline & #IProvideSettings & #IProvideLogging & #IProvideRemotes & #IProvideRecentSearches & #IProvideUserSettings & #IProvideTranslations & #IProvideBrowser)
-  : RouterShell =
+  (
+    env:
+      #IProvideClock & #IProvideNonceSource & #IProvideSigner & #IProvidePkceSource & #IProvideMachineName & #IProvideHttp & #IProvideSession & #IProvideUiClock & #IProvideImageCache & #IProvideProfiles & #IProvideTimeline & #IProvideSettings & #IProvideLogging & #IProvideRemotes & #IProvideRecentSearches & #IProvideUserSettings & #IProvideTranslations & #IProvideBrowser,
+    joinedGuilds: GuildView.JoinedGuildHooks
+  ) : RouterShell =
   let bootUrl =
     match env.Session.SignedIn with
     | ValueSome _ -> "/log/latest"
@@ -534,7 +543,15 @@ let build
     Route.define<Control>(
       "guild",
       "/guilds/:handle",
-      fun context nav -> guildPage(env, nav, context)
+      fun context nav ->
+        guildPage(
+          env,
+          {
+            Nav = nav
+            Context = context
+            JoinedGuilds = joinedGuilds
+          }
+        )
     )
     |> gated
 

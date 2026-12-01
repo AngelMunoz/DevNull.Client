@@ -2817,3 +2817,54 @@ let connectionsApi() = connectionsApiWith(followersPageJson)
 /// The connections api whose follower list is empty.
 let emptyFollowersApi() =
   connectionsApiWith(emptyFollowersPageJson)
+
+/// Three joined guilds: one over 99 missed commits (renders `99+`),
+/// one with a small count, and one at zero (badge hidden).
+let joinedGuildsJson =
+  """{"data":[{"handle":"rust","name":"Rustaceans","emoji":"🦀","icon_url":null,"missed_commits":142,"read_from":"2026-10-20T04:15:00Z","html_url":"https://dev-null.sh/guilds/rust"},{"handle":"fsharp","name":"F# Crafters","emoji":"λ","icon_url":null,"missed_commits":4,"read_from":"2026-10-20T04:15:00Z","html_url":"https://dev-null.sh/guilds/fsharp"},{"handle":"nix","name":"NixOS","emoji":"❄","icon_url":null,"missed_commits":0,"read_from":"2026-10-20T04:15:00Z","html_url":"https://dev-null.sh/guilds/nix"}]}"""
+
+/// One Following commit surfaced from a joined guild, carrying both
+/// `guild` and `joined_guild`.
+let joinedGuildCommitJson =
+  """{"id":"018f4c1e-7a01-7c3a-9b2d-5e6f7a8b9c0d","short_hash":"a1b2c3d","body":"Zero-cost abstractions still need a profiler.","body_segments":[],"preview_segments":null,"mentions":[],"parent_id":null,"quoted_commit_id":null,"html_url":"https://dev-null.sh/@kai-kou/018f4c1e-7a01-7c3a-9b2d-5e6f7a8b9c0d","created_at":"2026-10-20T04:22:00Z","stars_count":12,"replies_count":2,"status":"approved","is_pinned":false,"pasteis_count":0,"starred":false,"author":{"id":"01a151db-7fee-727b-a7ce-c911a7550002","handle":"kai-kou","name":"Kai","avatar_url":null,"lane":2},"images":[],"guild":{"handle":"rust","name":"Rustaceans","emoji":"🦀","icon_url":null},"joined_guild":"rust"}"""
+
+/// One Following log page with a joined-guild commit above a regular one.
+let followingJoinedLogJson =
+  sprintf
+    "{\"data\":[%s,%s],\"links\":{},\"meta\":{\"per_page\":20,\"next_cursor\":null,\"prev_cursor\":null},\"log\":\"following\",\"is_ranked\":false,\"new_commits_count\":null,\"suggestions\":[]}"
+    joinedGuildCommitJson
+    commitJson
+
+/// One joined guild board with two unseen commits from other authors
+/// above two read commits at or before `read_from`.
+let rustGuildBoardJson =
+  """{"data":[{"id":"018f4c1e-8001-7c3a-9b2d-5e6f7a8b9c0d","short_hash":"100a001","body":"Borrow checker saved my weekend.","body_segments":[],"preview_segments":null,"mentions":[],"parent_id":null,"quoted_commit_id":null,"html_url":"https://dev-null.sh/@kai-kou/018f4c1e-8001-7c3a-9b2d-5e6f7a8b9c0d","created_at":"2026-10-20T04:25:00Z","stars_count":5,"replies_count":1,"status":"approved","is_pinned":false,"pasteis_count":0,"starred":false,"author":{"id":"01a151db-7fee-727b-a7ce-c911a7550002","handle":"kai-kou","name":"Kai","avatar_url":null,"lane":2},"images":[],"guild":{"handle":"rust","name":"Rustaceans","emoji":"🦀","icon_url":null}},{"id":"018f4c1e-8002-7c3a-9b2d-5e6f7a8b9c0d","short_hash":"100a002","body":"Clippy pedantic caught a subtle bug.","body_segments":[],"preview_segments":null,"mentions":[],"parent_id":null,"quoted_commit_id":null,"html_url":"https://dev-null.sh/@ada/018f4c1e-8002-7c3a-9b2d-5e6f7a8b9c0d","created_at":"2026-10-20T04:20:00Z","stars_count":3,"replies_count":0,"status":"approved","is_pinned":false,"pasteis_count":0,"starred":false,"author":{"id":"01a151db-7fee-727b-a7ce-c911a7550003","handle":"ada","name":"Ada","avatar_url":null,"lane":4},"images":[],"guild":{"handle":"rust","name":"Rustaceans","emoji":"🦀","icon_url":null}},{"id":"018f4c1e-8003-7c3a-9b2d-5e6f7a8b9c0d","short_hash":"100a003","body":"First read commit from yesterday.","body_segments":[],"preview_segments":null,"mentions":[],"parent_id":null,"quoted_commit_id":null,"html_url":"https://dev-null.sh/@octocat/018f4c1e-8003-7c3a-9b2d-5e6f7a8b9c0d","created_at":"2026-10-20T04:10:00Z","stars_count":2,"replies_count":0,"status":"approved","is_pinned":false,"pasteis_count":0,"starred":false,"author":{"id":"01a151db-7fee-727b-a7ce-c911a7556242","handle":"octocat","name":"The Octocat","avatar_url":null,"lane":3},"images":[],"guild":{"handle":"rust","name":"Rustaceans","emoji":"🦀","icon_url":null}},{"id":"018f4c1e-8004-7c3a-9b2d-5e6f7a8b9c0d","short_hash":"100a004","body":"Older board discussion.","body_segments":[],"preview_segments":null,"mentions":[],"parent_id":null,"quoted_commit_id":null,"html_url":"https://dev-null.sh/@kai-kou/018f4c1e-8004-7c3a-9b2d-5e6f7a8b9c0d","created_at":"2026-10-20T04:05:00Z","stars_count":1,"replies_count":0,"status":"approved","is_pinned":false,"pasteis_count":0,"starred":false,"author":{"id":"01a151db-7fee-727b-a7ce-c911a7550002","handle":"kai-kou","name":"Kai","avatar_url":null,"lane":2},"images":[],"guild":{"handle":"rust","name":"Rustaceans","emoji":"🦀","icon_url":null}}],"links":{"next":null},"meta":{"current_page":1,"per_page":30},"guild":{"handle":"rust","name":"Rustaceans","emoji":"🦀","icon_url":null,"description":"Systems programming without the footguns.","member_count":412,"is_joined":true,"is_muted":false,"is_paused":false,"html_url":"https://dev-null.sh/guilds/rust"},"pinned_commit":null,"can_moderate":false}"""
+
+/// The api of the joined-guilds tests: serves joined guilds, the
+/// Following log carrying a joined-guild commit, the Rustaceans board,
+/// and accepts mark-read PUT calls.
+let joinedGuildsApi() =
+  FakeApi(fun request ->
+    if request.Method = "GET" && request.Target = "/api/v1/me/guilds" then
+      ok joinedGuildsJson
+    elif
+      request.Method = "PUT"
+      && request.Target.StartsWith "/api/v1/guilds/"
+      && request.Target.EndsWith "/read"
+    then
+      ok "{}"
+    elif
+      request.Method = "GET" && request.Target.StartsWith "/api/v1/guilds/rust"
+    then
+      ok rustGuildBoardJson
+    elif
+      request.Method = "GET"
+      && request.Target.StartsWith "/api/v1/log/following"
+    then
+      ok followingJoinedLogJson
+    elif request.Target.StartsWith "/api/v1/log/" then
+      ok logPageJson
+    else
+      (match accountAnswer request with
+       | ValueSome answer -> answer
+       | ValueNone -> ok "{}"))

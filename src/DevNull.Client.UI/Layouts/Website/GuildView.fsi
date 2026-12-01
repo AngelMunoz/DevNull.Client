@@ -1,5 +1,6 @@
 module DevNull.Client.Layout.Website.GuildView
 
+open System
 open Avalonia.Controls
 open Navs
 open DevNull.Client.AttachmentSources
@@ -11,6 +12,14 @@ open DevNull.Client.Profiles
 open DevNull.Client.Stores
 open DevNull.Client.UiClock
 open DevNull.Client.UserSettingsStore
+
+/// How a guild board reads the sidebar's read watermark on entry and
+/// clears the guild's missed-commits count locally once marked read.
+[<Struct>]
+type JoinedGuildHooks = {
+  ReadFrom: string -> DateTimeOffset option
+  ClearMissed: string -> unit
+}
 
 /// One guild's board, the site's own guild page: the identity header
 /// (icon, name, the `#handle · Public guild · members` line, the
@@ -39,6 +48,7 @@ type Props<'env
   Session: SignedInSession
   Handle: string
   Nav: INavigable
+  JoinedGuilds: JoinedGuildHooks
 }
 
 /// The guild board page. Replace-only: a host builds one and never

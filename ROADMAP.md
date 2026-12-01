@@ -34,39 +34,39 @@ own.
    apply to every phase and every issue; the skill gate below is part of every
    deliverable's definition of done.
 
-## State as of 2026-11-10
+## State as of 2026-12-01
 
-- Installation is done on both heads and leaves this roadmap: the Windows app
-  installs with scoop straight from the release URL, and the Linux app
-  installs as a flatpak from the GitHub Pages channel. Both ship with each
-  release; no install work remains.
+- **Last synced server commit:** `production` `baa02bbf990bbfc108072db9459e32718f151fb5`
+  (`baa02bbf`, 2026-11-25; audited from `00c4fed`).
+- Packaging ships on Windows (`win-x64`, Scoop straight from the release URL)
+  and Linux (`linux-x64`, Flatpak from the GitHub Pages channel). Adding
+  native `win-arm64` releases and Scoop ARM64 support is the top priority item
+  ([#80](https://github.com/AngelMunoz/DevNull.Client/issues/80)).
 - Phase 1 is done: the MVUish skills sit in `.agents/skills`, the refreshed
-  audit's refactors landed (P1–P29), and the commit-card actions first
-  consolidated beside `toggleStar`, then gathered into the card's More
-  actions menu with follow, mute, block, report, and delete — plus the
-  click-isolation proof and the accessibility pass
-  ([#1](https://github.com/AngelMunoz/DevNull.Client/issues/1), PR #33).
-- The index's other shipped items — #15, #8, #13, #12, #10 — are merged and
-  closed, and #16 and #9 closed after them (PRs #34 and #35). #17 and #4 are
-  merged (PRs #36 and #37), and #2 is merged after them (PR #38). With it
-  the cycle's index is done. The ordered pool below is the next one.
-- The server repository was pulled to `4cb5538` on 2026-11-01 and re-audited
-  through `33cf978` on 2026-11-07: no decoder break, no Core change due.
-  The sync's findings carry #23–#31, and its one required UI fix — the
-  profile stats row wrap in narrow windows — still wants its issue.
-- Still web-only with no JSON API field: the profile README and the bio's
-  mention links wait on a server field; the guest join link and the developer
-  count stay out of scope. The organization claim flow gained an API in the
-  2026-11-01 pull and is tracked in
-  [#11](https://github.com/AngelMunoz/DevNull.Client/issues/11), implemented
-  and riding its open PR; the pool below is re-fed from it.
-- Author profile clicks and inline body links are merged:
-  [#61](https://github.com/AngelMunoz/DevNull.Client/issues/61) and
-  [#56](https://github.com/AngelMunoz/DevNull.Client/issues/56)
-  ship in 0.15.0.
-- Media needs no endpoint work: every image and voice note arrives with a URL
-  signed for the user, so the players download bytes directly and Core never
-  calls the media routes.
+  audit's refactors landed (P1–P29), and commit-card secondary actions live in
+  the More actions menu ([#1](https://github.com/AngelMunoz/DevNull.Client/issues/1), PR #33).
+- Through `0.18.1`, the client ships three layouts (Website, Workbench, and
+  Editor), bounded cursor-paged feeds, native emoji rendering, post-as-organization
+  with member commit ownership, bio mention links, and initial Guilds support
+  (directory, boards, board posting, and `#handle` completion).
+- Findings from the `00c4fed..baa02bbf` server audit:
+  - No decoder break on existing routes.
+  - The CLI API (`POST /api/cli/commits`, `POST /api/cli/key-lookups`) has not
+    moved.
+  - Guild icons now arrive as day-stable signed URLs alongside remote images
+    and voice notes, so image loaders consume them directly without Core
+    calling the icon route.
+  - New JSON API coverage for guilds (joined list, read state, Following
+    attribution, membership, mute, report, members, moderator pins, inline
+    `guild_mentions`, board replies, create/edit) and mention-by-UUID lookups
+    are tracked in
+    [#81](https://github.com/AngelMunoz/DevNull.Client/issues/81)–[#85](https://github.com/AngelMunoz/DevNull.Client/issues/85),
+    and color swatch / hashtag disambiguation in
+    [#86](https://github.com/AngelMunoz/DevNull.Client/issues/86).
+- Still web-only with no JSON API surface: the profile README, public
+  `/link/{url}` pages, another user's joined guilds on their profile, and the
+  half-year (`half`) activity scale (which the server currently withholds from
+  `GET /api/v1/users/{handle}` for API clients).
 
 ## Standing rules for every phase and issue
 
@@ -129,50 +129,75 @@ issues of its own.
 audit's refactors land with both suites green; a feed page renders through
 the consolidated card actions.
 
-## Issue index
+## Issue index — next 10 work items
 
-Phase 1 is done, and the cycle's index (#16, #9, #17, #4, #2) is done
-and merged. The next index is the ordered pool below: one item, triaged
-by effort and by how each one builds on the search and organization work
-that just landed. Each issue keeps its own detail in the tracker.
-[#7](https://github.com/AngelMunoz/DevNull.Client/issues/7),
-[#23](https://github.com/AngelMunoz/DevNull.Client/issues/23), and
-[#24](https://github.com/AngelMunoz/DevNull.Client/issues/24) are merged.
-[#30](https://github.com/AngelMunoz/DevNull.Client/issues/30),
-[#28](https://github.com/AngelMunoz/DevNull.Client/issues/28), and
-[#26](https://github.com/AngelMunoz/DevNull.Client/issues/26) are merged
-(PRs #45, #46, #47) and ship in 0.13.0.
-[#25](https://github.com/AngelMunoz/DevNull.Client/issues/25),
-[#31](https://github.com/AngelMunoz/DevNull.Client/issues/31), and
-[#27](https://github.com/AngelMunoz/DevNull.Client/issues/27) are merged
-(PRs #49, #50, #51) and ship in 0.14.0.
+Ordered by priority and dependency. Each issue keeps its own contract,
+verification steps, and file targets in the tracker.
 
-1. [#6 — Calls in remotes](https://github.com/AngelMunoz/DevNull.Client/issues/6).
-   The largest item: WebRTC surface plus call state polling (the
-   macOS app polls call state; no WebSocket).
+1. [#80 — Windows ARM64 (`win-arm64`) releases](https://github.com/AngelMunoz/DevNull.Client/issues/80).
+   Top priority: add native `windows-11-arm` Native AOT publish to the release
+   workflow, fix the Windows RID project guard, emit dual `.sha256` sidecars,
+   and add `"arm64"` to the Scoop manifest.
+2. [#81 — Joined guilds navigation, missed commits, and read tracking](https://github.com/AngelMunoz/DevNull.Client/issues/81).
+   `GET /api/v1/me/guilds`, `PUT /api/v1/guilds/{handle}/read`, missed-commit
+   badges (`99+`), `read_from` unseen divider on boards, and `joined_guild`
+   (`"because you joined"`) attribution in Following.
+3. [#82 — Guild membership, mute, report, members list, and moderator board pins](https://github.com/AngelMunoz/DevNull.Client/issues/82).
+   Join/leave, mute/unmute, private guild reports, paginated members list with
+   `(moderator)` badge, and moderator pin/unpin on top-level board commits.
+4. [#83 — Guild inline mentions (`guild_mentions`) and board replies](https://github.com/AngelMunoz/DevNull.Client/issues/83).
+   Decode `guild_mentions` into clickable inline guild badges across feeds,
+   polls, previews, translations, and Remotes; display matching replies
+   directly on guild boards with parent context and `"View full thread"`.
+5. [#84 — Guild creation and editing](https://github.com/AngelMunoz/DevNull.Client/issues/84).
+   `POST /api/v1/guilds` (create or claim paused) and
+   `PUT /api/v1/guilds/{handle}` (moderator edit), multipart icon upload,
+   hashtag derivation parse leaf, and `202` pending-review handling.
+6. [#85 — Stable profile mentions by captured UUID after renames](https://github.com/AngelMunoz/DevNull.Client/issues/85).
+   Decode `Mention.Id` and open clicked mentions through
+   `GET /api/v1/mentions/{user}` and
+   `GET /api/v1/mentions/organizations/{organization}`.
+7. [#69 — Your own moderation history](https://github.com/AngelMunoz/DevNull.Client/issues/69).
+   `GET /api/v1/me/moderation-history` and an own-profile timeouts and bans
+   section.
+8. [#70 — Headlines: hot topics and their recaps](https://github.com/AngelMunoz/DevNull.Client/issues/70).
+   `GET /api/v1/headlines` and `GET /api/v1/headlines/{headline}` beside the
+   log, with each headline's recap commit page.
+9. [#86 — Color swatches and guild hashtag disambiguation](https://github.com/AngelMunoz/DevNull.Client/issues/86).
+   Exclude `color(#...)` from hashtag matching, render inline color swatches
+   for explicit and digit-led hex colors, and show the composer
+   `"Use as color"` hint for ambiguous letter-led hex hashtags.
+10. [#6 — Calls in remotes: one-to-one and organization rooms](https://github.com/AngelMunoz/DevNull.Client/issues/6).
+    The largest item: WebRTC audio surface, call state polling, ringing bar
+    and call console, platform call sounds, and call history events across
+    direct and organization remotes.
 
-[#29](https://github.com/AngelMunoz/DevNull.Client/issues/29) waits on a
-native live path: both first-party native apps poll, and WebSockets is on
-the mobile app's own roadmap; [#5](https://github.com/AngelMunoz/DevNull.Client/issues/5)
-is the standing release gate, not pool work.
-
+[#29](https://github.com/AngelMunoz/DevNull.Client/issues/29) remains deferred
+until a native live transport is justified over polling.
 
 ## Not in scope
 
-- **The Mac update check** — an endpoint for another platform's app updater.
+- **Core site issue commands (`POST /api/v1/issues`, `/feature`, `/bug`)** —
+  those commands file issues against the site's own repository; this project
+  is an independent third-party client.
+- **Mobile push and web-session routes** — `PUT`/`DELETE /api/v1/me/push-token`,
+  `PUT /api/v1/me/push-preferences`, and `POST /api/v1/me/web-session` serve
+  the mobile app's push delivery and webview cookies only.
 - **winget** — every release wants a pull request to the community manifest
   repository. Scoop installs and upgrades straight from our own release URL,
   so Windows package management rides scoop alone.
-- **The media routes** — the players consume their signed URLs directly; Core
-  never calls them, and the signing window and day-stability already fit the
-  caches.
-- **The CLI API** — verified in sync; the server's contract has not moved.
+- **The signed media and icon routes** — remote images, voice notes, and guild
+  icons arrive as day-stable signed URLs; the players and image loaders fetch
+  them directly and Core never calls those routes.
+- **The CLI API** — verified in sync through `baa02bbf`; the server's contract
+  has not moved.
 - **Encoding on Linux** — recording stays WAV, which the site accepts; playback
   rides the desktop's media framework, and encoding is a possible follow-up
   through the same framework if upload size ever matters.
-- **The profile README and the bio's mention links** — the server ships them
-  only as web page props, with no JSON API field; they land when the server
-  exposes one.
+- **Web-only surfaces without JSON API fields** — the profile README, public
+  `/link/{url}` pages, another user's joined guilds on their profile, and the
+  half-year (`half`) activity scale (which the server keeps off the API for
+  now); they land if and when the server exposes API fields for them.
 - **The guest join link and the developer count** — web session flows and
   guest page props with no API surface.
 - **The web's mutuals page** — no JSON API; the follower and following lists

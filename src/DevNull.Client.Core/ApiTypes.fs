@@ -348,6 +348,12 @@ type GuildMembersPage = {
   Total: int
 }
 
+/// What one guild create or edit answers: the guild published at once,
+/// or the server's own words for a change that waits for review.
+type GuildOutcome =
+  | Published of Guild
+  | PendingReview of message: string
+
 type JoinedGuild = {
   Handle: string
   Name: string
@@ -3728,6 +3734,19 @@ let inline decodeGuildMembersPage
   (body: string)
   : Result<GuildMembersPage, DecodeFailure> =
   parseBody body guildMembersPageDecoder
+
+module GuildOutcomes =
+
+  /// Reads one guild create or edit answer by its status code: a 200 or
+  /// a 201 carries the published guild in `data`, a 202 carries the
+  /// server's review message alone.
+  let decode(status: int, body: string) : Result<GuildOutcome, DecodeFailure> =
+    if status = 202 then
+      parseBody body (Required.Property.get("message", Required.string))
+      |> Result.map PendingReview
+    else
+      parseBody body (Required.Property.get("data", guildDecoder))
+      |> Result.map Published
 
 module Me =
   let decode(body: string) = decodeMe body

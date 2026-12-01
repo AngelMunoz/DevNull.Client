@@ -14,6 +14,7 @@
     <Compile Include="Completion.Tests.fs" />
     <Compile Include="Emoji.Tests.fs" />
     <Compile Include="Api.Tests.fs" />
+    <Compile Include="GuildForm.Tests.fs" />
     <Compile Include="Remotes.Tests.fs" />
     <Compile Include="Scheduled.Tests.fs" />
     <Compile Include="Commit.Tests.fs" />

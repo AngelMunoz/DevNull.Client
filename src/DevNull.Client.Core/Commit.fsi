@@ -47,6 +47,14 @@ type PostInput = {
 
 module CommitImages =
 
+  /// Sniffs one image's content type from its leading bytes: png, jpeg,
+  /// or webp, or none when the bytes name no format the server takes.
+  val detect: bytes: byte array -> string option
+
+  /// The lowercase hex SHA-256 of one payload, as the signed multipart
+  /// names it beside the file hashes.
+  val sha256: bytes: byte array -> string
+
   /// Checks the image count, size, and format, and computes each SHA-256.
   val parse:
     images: ImageAttachment list -> Result<Image list, 'e> when ImageError<'e>

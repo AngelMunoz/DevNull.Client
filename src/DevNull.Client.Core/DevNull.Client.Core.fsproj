@@ -27,6 +27,8 @@
     <Compile Include="Completion.fs" />
     <Compile Include="Emoji.fsi" />
     <Compile Include="Emoji.fs" />
+    <Compile Include="GuildForm.fsi" />
+    <Compile Include="GuildForm.fs" />
     <Compile Include="RemotesText.fsi" />
     <Compile Include="RemotesText.fs" />
     <Compile Include="Api.fsi" />

@@ -898,6 +898,7 @@ let tests =
               SignedIn = signedInSession()
               OnOpen = fun guild -> opened.Add guild.Handle
               OnChanged = ValueNone
+              OnCreate = ignore
               Title = "Guilds"
             }
             :> Control)
@@ -980,6 +981,7 @@ let tests =
               SignedIn = signedInSession()
               OnOpen = ignore
               OnChanged = ValueNone
+              OnCreate = ignore
               Title = "Guilds"
             }
             :> Control)
@@ -1038,6 +1040,7 @@ let tests =
               SignedIn = signedInSession()
               OnOpen = ignore
               OnChanged = ValueNone
+              OnCreate = ignore
               Title = "Guilds"
             }
             :> Control)

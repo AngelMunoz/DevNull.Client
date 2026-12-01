@@ -38,6 +38,7 @@ type Props<'env
   SignedIn: SignedInSession
   OnOpen: Guild -> unit
   OnChanged: (unit -> unit) voption
+  OnCreate: unit -> unit
   Title: string
 }
 
@@ -313,8 +314,23 @@ let view
   let title =
     TextBlock()
       .Classes(Theme.name Theme.Title)
-      .Margin(16.0, 16.0, 16.0, 0.0)
+      .VerticalAlignment(VerticalAlignment.Center)
       .Text(props.Title)
+
+  let create =
+    Button()
+      .Name("GuildCreate")
+      .Classes(Theme.name Theme.GhostButton)
+      .Padding(10.0, 6.0)
+      .VerticalAlignment(VerticalAlignment.Center)
+      .Content("Create a guild")
+      .OnClickHandler(fun _ _ -> props.OnCreate())
+
+  let headerBar =
+    DockPanel()
+      .Margin(16.0, 16.0, 16.0, 0.0)
+      .LastChildFill(true)
+      .Children(create.DockRight(), title)
 
   let subtitle =
     TextBlock()
@@ -498,7 +514,7 @@ let view
     .Content(
       StackPanel()
         .Children(
-          title,
+          headerBar,
           subtitle,
           search.IsVisible(offered),
           pager.IsVisible(offered),

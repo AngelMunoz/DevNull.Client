@@ -1392,6 +1392,19 @@ module Guilds =
   /// Reads one numbered page of a guild's members and its moderator id.
   val decodeMembers: body: string -> Result<GuildMembersPage, DecodeFailure>
 
+/// What one guild create or edit answers: the guild published at once,
+/// or the server's own words for a change that waits for review.
+type GuildOutcome =
+  | Published of Guild
+  | PendingReview of message: string
+
+module GuildOutcomes =
+
+  /// Reads one guild create or edit answer by its status code: a 200 or
+  /// a 201 carries the published guild in `data`, a 202 carries the
+  /// server's review message alone.
+  val decode: status: int * body: string -> Result<GuildOutcome, DecodeFailure>
+
 /// The transport could not reach the server.
 type TransportError<'e> =
   static abstract TransportFailed: message: string -> 'e

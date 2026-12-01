@@ -29,6 +29,8 @@ type AppError =
   | Refused of status: int * code: ErrorCode option * message: string
   | DecodeFailed of failure: DecodeFailure
   | ReportDetailsTooLong of length: int
+  | GuildReportDetailsEmpty
+  | GuildReportDetailsTooLong of length: int
   | InvalidLaneIndex of index: int
   | InvalidLaneColor of color: string
   | TooFewPollOptions of count: int
@@ -104,6 +106,12 @@ type AppError =
 
   interface ReportDetailsError<AppError> with
     static member ReportDetailsTooLong length = ReportDetailsTooLong length
+
+  interface GuildReportDetailsError<AppError> with
+    static member GuildReportDetailsEmpty() = GuildReportDetailsEmpty
+
+    static member GuildReportDetailsTooLong length =
+      GuildReportDetailsTooLong length
 
   interface LaneError<AppError> with
     static member InvalidLaneIndex index = InvalidLaneIndex index
@@ -188,6 +196,9 @@ let describe error =
   | DecodeFailed failure ->
     $"Unexpected answer from dev-null.sh at {failure.Path}: {failure.Message}"
   | ReportDetailsTooLong length ->
+    $"Report details allow at most 500 characters, got {length}."
+  | GuildReportDetailsEmpty -> "Report details cannot be empty."
+  | GuildReportDetailsTooLong length ->
     $"Report details allow at most 500 characters, got {length}."
   | InvalidLaneIndex index -> $"Lane index {index} is not between 0 and 5."
   | InvalidLaneColor color -> $"{color} is not a lowercase six-digit hex color."

@@ -4445,4 +4445,386 @@ let guildApiTests =
           Expect.equal "" guild.HtmlUrl "missing html_url defaults empty"
         | Ok other -> failtestf "expected one guild: %A" other
         | Error failure -> failtestf "%A" failure)
+
+    testCase
+      "GuildReportDetails.parse trims valid input and rejects empty or >500 chars"
+      (fun () ->
+        let empty: Result<GuildReportDetails, TestError> =
+          GuildReportDetails.parse "   \t\n  "
+
+        Expect.equal
+          (Error GuildReportDetailsEmpty)
+          empty
+          "whitespace is empty"
+
+        let tooLong: Result<GuildReportDetails, TestError> =
+          GuildReportDetails.parse(String.replicate 501 "a")
+
+        Expect.equal
+          (Error(GuildReportDetailsTooLong 501))
+          tooLong
+          "501 chars rejected"
+
+        let exact: Result<GuildReportDetails, TestError> =
+          GuildReportDetails.parse("  " + String.replicate 500 "b" + "  ")
+
+        match exact with
+        | Ok parsed ->
+          Expect.equal
+            (String.replicate 500 "b")
+            (GuildReportDetails.value parsed)
+            "trimmed 500 chars accepted"
+        | Error error -> failtestf "expected Ok: %A" error)
+
+    testAsync
+      "join sends POST /api/v1/guilds/{handle}/membership and accepts 204" {
+      let noContent: Result<HttpResponse, TransportFailure> =
+        Ok {
+          Status = 204
+          Headers = []
+          Body = ""
+        }
+
+      let http = CapturingHttp noContent
+
+      let! (result: Result<unit, TestError>) =
+        Guilds.join(
+          envFor http,
+          {
+            KeyFile = "key-file"
+            Handle = "rust"
+          }
+        )
+
+      match result with
+      | Ok() ->
+        let sent = http.Requests |> List.exactlyOne
+        Expect.equal "POST" sent.Method "method"
+        Expect.equal "/api/v1/guilds/rust/membership" sent.Target "target"
+        Expect.equal "" (bodyText sent) "empty body"
+      | Error error -> failtestf "%A" error
+    }
+
+    testAsync
+      "leave sends DELETE /api/v1/guilds/{handle}/membership and accepts 204" {
+      let noContent: Result<HttpResponse, TransportFailure> =
+        Ok {
+          Status = 204
+          Headers = []
+          Body = ""
+        }
+
+      let http = CapturingHttp noContent
+
+      let! (result: Result<unit, TestError>) =
+        Guilds.leave(
+          envFor http,
+          {
+            KeyFile = "key-file"
+            Handle = "rust"
+          }
+        )
+
+      match result with
+      | Ok() ->
+        let sent = http.Requests |> List.exactlyOne
+        Expect.equal "DELETE" sent.Method "method"
+        Expect.equal "/api/v1/guilds/rust/membership" sent.Target "target"
+        Expect.equal "" (bodyText sent) "empty body"
+      | Error error -> failtestf "%A" error
+    }
+
+    testAsync "mute sends POST /api/v1/guilds/{handle}/mute and accepts 204" {
+      let noContent: Result<HttpResponse, TransportFailure> =
+        Ok {
+          Status = 204
+          Headers = []
+          Body = ""
+        }
+
+      let http = CapturingHttp noContent
+
+      let! (result: Result<unit, TestError>) =
+        Guilds.mute(
+          envFor http,
+          {
+            KeyFile = "key-file"
+            Handle = "rust"
+          }
+        )
+
+      match result with
+      | Ok() ->
+        let sent = http.Requests |> List.exactlyOne
+        Expect.equal "POST" sent.Method "method"
+        Expect.equal "/api/v1/guilds/rust/mute" sent.Target "target"
+        Expect.equal "" (bodyText sent) "empty body"
+      | Error error -> failtestf "%A" error
+    }
+
+    testAsync "unmute sends DELETE /api/v1/guilds/{handle}/mute and accepts 204" {
+      let noContent: Result<HttpResponse, TransportFailure> =
+        Ok {
+          Status = 204
+          Headers = []
+          Body = ""
+        }
+
+      let http = CapturingHttp noContent
+
+      let! (result: Result<unit, TestError>) =
+        Guilds.unmute(
+          envFor http,
+          {
+            KeyFile = "key-file"
+            Handle = "rust"
+          }
+        )
+
+      match result with
+      | Ok() ->
+        let sent = http.Requests |> List.exactlyOne
+        Expect.equal "DELETE" sent.Method "method"
+        Expect.equal "/api/v1/guilds/rust/mute" sent.Target "target"
+        Expect.equal "" (bodyText sent) "empty body"
+      | Error error -> failtestf "%A" error
+    }
+
+    testAsync
+      "report sends POST /api/v1/guilds/{handle}/reports with trimmed details JSON" {
+      let noContent: Result<HttpResponse, TransportFailure> =
+        Ok {
+          Status = 204
+          Headers = []
+          Body = ""
+        }
+
+      let http = CapturingHttp noContent
+
+      let details =
+        match
+          GuildReportDetails.parse<TestError> "  Spam posts everywhere  "
+        with
+        | Ok parsed -> parsed
+        | Error error -> failtestf "%A" error
+
+      let! (result: Result<unit, TestError>) =
+        Guilds.report(
+          envFor http,
+          {
+            KeyFile = "key-file"
+            Handle = "rust"
+            Details = details
+          }
+        )
+
+      match result with
+      | Ok() ->
+        let sent = http.Requests |> List.exactlyOne
+        Expect.equal "POST" sent.Method "method"
+        Expect.equal "/api/v1/guilds/rust/reports" sent.Target "target"
+
+        Expect.equal
+          """{"details":"Spam posts everywhere"}"""
+          (bodyText sent)
+          "body"
+      | Error error -> failtestf "%A" error
+    }
+
+    testAsync
+      "members decodes users, follow flags, pagination meta, and moderator_id" {
+      let membersJson =
+        """{"data":[{"id":"01a151db-7fee-727b-a7ce-c911a7550002","handle":"kai-kou","name":"Kai","avatar_url":null,"bio":"Maintainer","lane":2,"is_followed":true,"follows_you":true},{"id":"01a151db-7fee-727b-a7ce-c911a7550003","handle":"ada","name":"Ada","avatar_url":null,"bio":null,"lane":4,"is_followed":false,"follows_you":true}],"links":{"first":"https://dev-null.sh/api/v1/guilds/rust/members?page=1","last":"https://dev-null.sh/api/v1/guilds/rust/members?page=2","prev":null,"next":"https://dev-null.sh/api/v1/guilds/rust/members?page=2"},"meta":{"current_page":1,"last_page":2,"total":45},"moderator_id":"01a151db-7fee-727b-a7ce-c911a7550002"}"""
+
+      let http = CapturingHttp(ok membersJson)
+
+      let! (result: Result<GuildMembersPage, TestError>) =
+        Guilds.members(
+          envFor http,
+          {
+            KeyFile = "key-file"
+            Handle = "rust"
+            Page = 1
+          }
+        )
+
+      match result with
+      | Ok page ->
+        Expect.equal 2 page.Items.Length "items count"
+
+        Expect.equal
+          (Some "01a151db-7fee-727b-a7ce-c911a7550002")
+          page.ModeratorId
+          "moderator id"
+
+        Expect.equal 1 page.CurrentPage "current page"
+        Expect.equal 2 page.LastPage "last page"
+        Expect.equal 45 page.Total "total"
+
+        let first = page.Items |> List.head
+        Expect.equal "kai-kou" first.Handle "first handle"
+        Expect.equal (Some true) first.IsFollowed "first is_followed"
+        Expect.equal (Some true) first.FollowsYou "first follows_you"
+
+        let second = page.Items |> List.item 1
+        Expect.equal (Some false) second.IsFollowed "second is_followed"
+        Expect.equal (Some true) second.FollowsYou "second follows_you"
+
+        let sent = http.Requests |> List.exactlyOne
+        Expect.equal "GET" sent.Method "method"
+        Expect.equal "/api/v1/guilds/rust/members?page=1" sent.Target "target"
+      | Error error -> failtestf "%A" error
+    }
+
+    testAsync "members decodes null moderator_id for a paused guild" {
+      let pausedMembersJson =
+        """{"data":[{"id":"01a151db-7fee-727b-a7ce-c911a7550003","handle":"ada","name":"Ada","avatar_url":null,"is_followed":false,"follows_you":false}],"links":{},"meta":{"current_page":2,"last_page":2,"total":1},"moderator_id":null}"""
+
+      let http = CapturingHttp(ok pausedMembersJson)
+
+      let! (result: Result<GuildMembersPage, TestError>) =
+        Guilds.members(
+          envFor http,
+          {
+            KeyFile = "key-file"
+            Handle = "paused-guild"
+            Page = 2
+          }
+        )
+
+      match result with
+      | Ok page ->
+        Expect.equal None page.ModeratorId "paused guild moderator id is None"
+        Expect.equal 2 page.CurrentPage "current page"
+        Expect.equal 2 page.LastPage "last page"
+        Expect.equal 1 page.Total "total"
+
+        let sent = http.Requests |> List.exactlyOne
+
+        Expect.equal
+          "/api/v1/guilds/paused-guild/members?page=2"
+          sent.Target
+          "target"
+      | Error error -> failtestf "%A" error
+    }
+
+    testAsync
+      "pinCommit and unpinCommit send PUT and DELETE with canonical commit id" {
+      let noContent: Result<HttpResponse, TransportFailure> =
+        Ok {
+          Status = 204
+          Headers = []
+          Body = ""
+        }
+
+      let commitId = "018f4c1e-6f8a-7c3a-9b2d-5e6f7a8b9c0d"
+      let pinHttp = CapturingHttp noContent
+
+      let! (pinResult: Result<unit, TestError>) =
+        Guilds.pinCommit(
+          envFor pinHttp,
+          {
+            KeyFile = "key-file"
+            Handle = "rust"
+            CommitId = commitId
+          }
+        )
+
+      match pinResult with
+      | Ok() ->
+        let sent = pinHttp.Requests |> List.exactlyOne
+        Expect.equal "PUT" sent.Method "pin method"
+
+        Expect.equal
+          $"/api/v1/guilds/rust/commits/{commitId}/pin"
+          sent.Target
+          "pin target"
+
+        Expect.equal "" (bodyText sent) "pin empty body"
+      | Error error -> failtestf "%A" error
+
+      let unpinHttp = CapturingHttp noContent
+
+      let! (unpinResult: Result<unit, TestError>) =
+        Guilds.unpinCommit(
+          envFor unpinHttp,
+          {
+            KeyFile = "key-file"
+            Handle = "rust"
+            CommitId = commitId
+          }
+        )
+
+      match unpinResult with
+      | Ok() ->
+        let sent = unpinHttp.Requests |> List.exactlyOne
+        Expect.equal "DELETE" sent.Method "unpin method"
+
+        Expect.equal
+          $"/api/v1/guilds/rust/commits/{commitId}/pin"
+          sent.Target
+          "unpin target"
+
+        Expect.equal "" (bodyText sent) "unpin empty body"
+      | Error error -> failtestf "%A" error
+    }
+
+    testAsync
+      "guild writes surface timed_out, commit_unavailable, and 404 refusals" {
+      let timedOutHttp =
+        CapturingHttp(
+          refused 403 """{"message":"You are timed out.","code":"timed_out"}"""
+        )
+
+      let! (joinRefused: Result<unit, TestError>) =
+        Guilds.join(
+          envFor timedOutHttp,
+          {
+            KeyFile = "key-file"
+            Handle = "rust"
+          }
+        )
+
+      match joinRefused with
+      | Error(Refused(403, Some TimedOut, "You are timed out.")) -> ()
+      | other -> failtestf "expected timed_out refusal: %A" other
+
+      let unavailableHttp =
+        CapturingHttp(
+          refused
+            422
+            """{"message":"Commit is unavailable.","code":"commit_unavailable"}"""
+        )
+
+      let! (pinRefused: Result<unit, TestError>) =
+        Guilds.pinCommit(
+          envFor unavailableHttp,
+          {
+            KeyFile = "key-file"
+            Handle = "rust"
+            CommitId = "018f4c1e-6f8a-7c3a-9b2d-5e6f7a8b9c0d"
+          }
+        )
+
+      match pinRefused with
+      | Error(Refused(422, Some CommitUnavailable, "Commit is unavailable.")) ->
+        ()
+      | other -> failtestf "expected commit_unavailable refusal: %A" other
+
+      let missingHttp = CapturingHttp(refused 404 """{"message":"Not Found"}""")
+
+      let! (membersRefused: Result<GuildMembersPage, TestError>) =
+        Guilds.members(
+          envFor missingHttp,
+          {
+            KeyFile = "key-file"
+            Handle = "missing"
+            Page = 1
+          }
+        )
+
+      match membersRefused with
+      | Error(Refused(404, None, "Not Found")) -> ()
+      | other -> failtestf "expected 404 refusal: %A" other
+    }
   ]

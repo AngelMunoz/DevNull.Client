@@ -34,6 +34,8 @@ type TestError =
   | Refused of status: int * code: ErrorCode option * message: string
   | DecodeFailed of failure: DecodeFailure
   | ReportDetailsTooLong of length: int
+  | GuildReportDetailsEmpty
+  | GuildReportDetailsTooLong of length: int
   | InvalidLaneIndex of index: int
   | InvalidLaneColor of color: string
   | TooFewPollOptions of count: int
@@ -105,6 +107,12 @@ type TestError =
 
   interface ReportDetailsError<TestError> with
     static member ReportDetailsTooLong length = ReportDetailsTooLong length
+
+  interface GuildReportDetailsError<TestError> with
+    static member GuildReportDetailsEmpty() = GuildReportDetailsEmpty
+
+    static member GuildReportDetailsTooLong length =
+      GuildReportDetailsTooLong length
 
   interface LaneError<TestError> with
     static member InvalidLaneIndex index = InvalidLaneIndex index

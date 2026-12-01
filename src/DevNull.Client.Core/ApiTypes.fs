@@ -338,6 +338,14 @@ type GuildsPage = {
   Total: int
 }
 
+type GuildMembersPage = {
+  Items: User list
+  ModeratorId: string option
+  CurrentPage: int
+  LastPage: int
+  Total: int
+}
+
 type JoinedGuild = {
   Handle: string
   Name: string
@@ -3460,6 +3468,26 @@ let guildsPageDecoder
   }
 }
 
+let guildMembersPageDecoder
+  (element: JsonElement)
+  : Result<GuildMembersPage, JDeck.DecodeError> = decode {
+  let! items = Required.Property.list ("data", userDecoder) element
+
+  let! moderatorId =
+    Optional.Property.get ("moderator_id", Optional.string) element
+    |> Result.map Option.flatten
+
+  let! meta = Required.Property.get ("meta", offsetMetaDecoder) element
+
+  return {
+    Items = items
+    ModeratorId = moderatorId
+    CurrentPage = meta.CurrentPage
+    LastPage = meta.LastPage
+    Total = meta.Total
+  }
+}
+
 // The board is a simple paginator: its meta carries no cursors and no
 // totals, so the cursor page decoder cannot read it. The next link is
 // the only more-pages signal.
@@ -3641,6 +3669,11 @@ let inline decodeJoinedGuilds
   (body: string)
   : Result<JoinedGuild list, DecodeFailure> =
   parseBody body (Required.Property.list("data", joinedGuildDecoder))
+
+let inline decodeGuildMembersPage
+  (body: string)
+  : Result<GuildMembersPage, DecodeFailure> =
+  parseBody body guildMembersPageDecoder
 
 module Me =
   let decode(body: string) = decodeMe body
@@ -3990,6 +4023,8 @@ module Guilds =
   let decodeBoard(body: string) = decodeGuildBoard body
 
   let decodeJoined(body: string) = decodeJoinedGuilds body
+
+  let decodeMembers(body: string) = decodeGuildMembersPage body
 
 type TransportError<'e> =
   static abstract TransportFailed: message: string -> 'e

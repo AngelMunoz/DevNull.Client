@@ -141,3 +141,38 @@ module GuildBoard =
       commits,
       false
     )
+
+  let withJoined(state: BoardState, joined: bool) : BoardState = {
+    state with
+        Guild =
+          state.Guild
+          |> Option.map(fun guild ->
+            let count =
+              if joined then
+                if guild.IsJoined then
+                  guild.MemberCount
+                else
+                  guild.MemberCount + 1
+              else if guild.IsJoined then
+                max 0 (guild.MemberCount - 1)
+              else
+                guild.MemberCount
+
+            {
+              guild with
+                  IsJoined = joined
+                  IsMuted = if joined then false else guild.IsMuted
+                  MemberCount = count
+            })
+  }
+
+  let withMuted(state: BoardState, muted: bool) : BoardState = {
+    state with
+        Guild =
+          state.Guild |> Option.map(fun guild -> { guild with IsMuted = muted })
+  }
+
+  let withPinned(state: BoardState, pinned: CommitNode option) : BoardState = {
+    state with
+        Pinned = pinned
+  }

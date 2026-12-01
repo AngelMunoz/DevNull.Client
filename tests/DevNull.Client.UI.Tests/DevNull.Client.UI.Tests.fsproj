@@ -37,6 +37,7 @@
     <Compile Include="WebsiteRetirement.Tests.fs" />
     <Compile Include="PostAs.Tests.fs" />
     <Compile Include="GuildJoined.Tests.fs" />
+    <Compile Include="GuildMembership.Tests.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>
 

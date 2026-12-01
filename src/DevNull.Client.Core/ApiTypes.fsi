@@ -129,8 +129,7 @@ type GuildSummary = {
 }
 
 /// One guild as the directory returns it, with the viewer's state.
-/// The state chips are read-only facts: the signed API offers no
-/// join, leave, or mute write. A guild without a moderator is paused.
+/// A guild without a moderator is paused.
 type Guild = {
   Handle: string
   Name: string
@@ -148,6 +147,16 @@ type Guild = {
 /// page, ordered by member count then handle.
 type GuildsPage = {
   Items: Guild list
+  CurrentPage: int
+  LastPage: int
+  Total: int
+}
+
+/// One page of a guild's members: offset pagination with the current
+/// moderator's user id when the guild is not paused.
+type GuildMembersPage = {
+  Items: User list
+  ModeratorId: string option
   CurrentPage: int
   LastPage: int
   Total: int
@@ -1364,6 +1373,9 @@ module Guilds =
   /// Reads the `{data: [...]}` envelope of joined guilds with missed
   /// commit counts and read watermarks.
   val decodeJoined: body: string -> Result<JoinedGuild list, DecodeFailure>
+
+  /// Reads one numbered page of a guild's members and its moderator id.
+  val decodeMembers: body: string -> Result<GuildMembersPage, DecodeFailure>
 
 /// The transport could not reach the server.
 type TransportError<'e> =

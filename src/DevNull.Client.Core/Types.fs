@@ -259,6 +259,33 @@ type ImageError<'e> =
 type ReportDetailsError<'e> =
   static abstract ReportDetailsTooLong: length: int -> 'e
 
+type GuildReportDetailsError<'e> =
+  static abstract GuildReportDetailsEmpty: unit -> 'e
+  static abstract GuildReportDetailsTooLong: length: int -> 'e
+
+/// Non-empty trimmed details for reporting a guild, capped at 500 characters.
+type GuildReportDetails = private { Text: string }
+
+module GuildReportDetails =
+
+  /// The longest details payload accepted for a guild report, in Unicode code points.
+  let maxLength = 500
+
+  let value(details: GuildReportDetails) = details.Text
+
+  let parse<'e when GuildReportDetailsError<'e>>
+    (raw: string)
+    : Result<GuildReportDetails, 'e> =
+    let trimmed = raw.Trim()
+    let length = CommitBodies.codePointCount trimmed
+
+    if length = 0 then
+      Error('e.GuildReportDetailsEmpty())
+    elif length > maxLength then
+      Error('e.GuildReportDetailsTooLong length)
+    else
+      Ok { Text = trimmed }
+
 /// ssh-keygen itself failed: the message is its stderr.
 type SigningError<'e> =
   static abstract SigningFailed: message: string -> 'e

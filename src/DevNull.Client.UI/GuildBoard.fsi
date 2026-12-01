@@ -91,3 +91,14 @@ module GuildBoard =
   val firstReadCommitId:
     commits: CommitNode list * readFrom: DateTimeOffset * viewerHandle: string ->
       string option
+
+  /// Updates the board's guild membership state. Joining clears any
+  /// mute and adjusts the member count; leaving keeps the mute state
+  /// unchanged and adjusts the member count.
+  val withJoined: state: BoardState * joined: bool -> BoardState
+
+  /// Updates the board's guild mute state.
+  val withMuted: state: BoardState * muted: bool -> BoardState
+
+  /// Updates the board's pinned commit immediately.
+  val withPinned: state: BoardState * pinned: CommitNode option -> BoardState

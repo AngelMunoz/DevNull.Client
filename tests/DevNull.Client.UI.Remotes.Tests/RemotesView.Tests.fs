@@ -270,6 +270,7 @@ let messageOf(id: int, userId: string, at: DateTimeOffset) : Message = {
   Subject = None
   PinnedAt = None
   CreatedAt = at
+  GuildMentions = Map.empty
 }
 
 /// One org member at a read position.

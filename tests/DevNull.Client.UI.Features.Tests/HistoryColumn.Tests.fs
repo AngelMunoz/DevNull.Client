@@ -275,6 +275,7 @@ let tests =
         VotesCount = None
         Voted = false
         Percentage = None
+        GuildMentions = Map.empty
       }
 
       let chosen, _ =

@@ -37,6 +37,7 @@ type BodyArgs = {
   Tone: MentionTone
   Mentions: Mention list
   OnOpenExternal: (string -> unit) voption
+  Guilds: Map<string, GuildSummary>
 }
 
 [<Struct>]
@@ -291,36 +292,73 @@ module Parts =
     splitTagsFrom(text, []) |> List.rev
 
   // One #tag of the body: the accent color, and the click that
-  // searches it. Without a flyout source the tag stays accent text
-  // alone.
-  let tagInline(flyout: Source voption, tag: string) : Inline =
+  // searches it. A tag the body's guild map names renders the guild's
+  // chip instead — a pill whose click opens the guild — and without a
+  // flyout source the matched pill stays plain.
+  let tagInline(args: BodyArgs, tag: string) : Inline =
+    let handle = tag.TrimStart('#').ToLowerInvariant()
+    let guild = args.Guilds |> Map.tryFind handle
+
     let label = TextBlock().Name("HashtagTag").FontSize(bodyFontSize).Text(tag)
 
     label.Classes(Theme.name Theme.FgAccent) |> ignore
 
-    match flyout with
-    | ValueSome source ->
+    let tagContainer(child: Control) : Inline =
       InlineUIContainer(
-        Child =
-          Button()
-            .Classes(Theme.name Theme.GhostButton)
-            .MinHeight(0.0)
-            .Padding(0.0)
-            .Margin(0.0)
-            .BorderThickness(Thickness(0.0))
-            .Content(label)
-            .OnClickHandler(fun _ args ->
-              // A handled click never opens the thread behind the tag.
-              args.Handled <- true
+        Child = child,
+        BaselineAlignment = BaselineAlignment.TextBottom
+      )
+      :> Inline
 
-              source.OnOpenTag tag),
-        BaselineAlignment = BaselineAlignment.TextBottom
-      )
-    | ValueNone ->
-      InlineUIContainer(
-        Child = label,
-        BaselineAlignment = BaselineAlignment.TextBottom
-      )
+    // The matched tag's pill: the guild's emoji beside its name.
+    let guildPill(guild: GuildSummary) : Control =
+      Border()
+        .Classes(Theme.name Theme.Chip)
+        .CornerRadius(CornerRadius 999.0)
+        .Padding(6.0, 1.0)
+        .Child(
+          StackPanel()
+            .Orientation(Orientation.Horizontal)
+            .Spacing(4.0)
+            .VerticalAlignment(VerticalAlignment.Center)
+            .Children(
+              TextBlock().FontSize(12.0).Text(guild.Emoji),
+              TextBlock().FontSize(11.0).Text(guild.Name)
+            )
+        )
+
+    match guild, args.Flyout with
+    | Some guild, ValueSome source ->
+      Button()
+        .Name("GuildMention")
+        .Classes(Theme.name Theme.GhostButton)
+        .MinHeight(0.0)
+        .Padding(0.0)
+        .Margin(0.0)
+        .BorderThickness(Thickness(0.0))
+        .Content(guildPill guild)
+        .OnClickHandler(fun _ args ->
+          // A handled click never opens the thread behind the chip.
+          args.Handled <- true
+
+          source.OnOpenGuild guild.Handle)
+      |> tagContainer
+    | Some guild, ValueNone -> tagContainer(guildPill guild)
+    | None, ValueSome source ->
+      Button()
+        .Classes(Theme.name Theme.GhostButton)
+        .MinHeight(0.0)
+        .Padding(0.0)
+        .Margin(0.0)
+        .BorderThickness(Thickness(0.0))
+        .Content(label)
+        .OnClickHandler(fun _ args ->
+          // A handled click never opens the thread behind the tag.
+          args.Handled <- true
+
+          source.OnOpenTag tag)
+      |> tagContainer
+    | None, ValueNone -> tagContainer label
 
   // One link of the body: the accent color, and the handled click
   // that opens it through the host. Without an opener the link
@@ -372,7 +410,7 @@ module Parts =
     |> List.iter(fun piece ->
       match piece with
       | Prose prose -> addEmojiRuns(inlines, prose)
-      | Tag tag -> inlines.Add(tagInline(args.Flyout, tag)) |> ignore)
+      | Tag tag -> inlines.Add(tagInline(args, tag)) |> ignore)
 
   // One plain run with its links wrapped: prose runs beside link
   // inlines, and hashtags ride inside the prose.
@@ -489,6 +527,7 @@ module Parts =
         Tone = Accent
         Mentions = commit.Mentions
         OnOpenExternal = opener
+        Guilds = commit.GuildMentions
       },
       commit.Body,
       commit.BodySegments
@@ -526,6 +565,7 @@ module Parts =
                   Tone = Accent
                   Mentions = []
                   OnOpenExternal = ValueSome props.OnOpenExternal
+                  Guilds = translated.GuildMentions
                 },
                 commit.Body,
                 translated.BodySegments
@@ -776,6 +816,7 @@ module Parts =
                   Tone = Accent
                   Mentions = commit.Mentions
                   OnOpenExternal = ValueSome props.OnOpenExternal
+                  Guilds = commit.GuildMentions
                 },
                 commit,
                 4

@@ -970,6 +970,7 @@ module Parts =
           Tone = CommitCard.Accent
           Mentions = []
           OnOpenExternal = ValueSome(fun url -> browser.Open(url) |> ignore)
+          Guilds = Map.empty
         },
         profile.Bio |> Option.defaultValue "",
         []

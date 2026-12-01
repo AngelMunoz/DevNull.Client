@@ -30,8 +30,10 @@ type JoinedGuildHooks = {
 /// Members dialog, description, posting hint), the composer aimed at
 /// the guild while it is not paused, and the bulletin board beneath —
 /// the pinned commit leading with its marker, moderator Pin/Unpin
-/// actions on top-level commits when `CanModerate` is true, the root
-/// commits newest first in a virtualized feed, and the load-more footer
+/// actions on top-level commits when `CanModerate` is true, matching
+/// replies beside root commits, a reply carrying its reply context and
+/// a `View full thread` action that opens the thread it answers, the
+/// rows newest first in a virtualized feed, and the load-more footer
 /// while the board holds another numbered page. The 404 of a flag-off
 /// server or an unknown handle stands as one line; any other failure
 /// offers its retry. The cards' guild chips open boards in the app.

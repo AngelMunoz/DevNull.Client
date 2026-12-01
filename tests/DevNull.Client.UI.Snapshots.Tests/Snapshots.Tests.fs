@@ -808,6 +808,7 @@ let captureTests =
         Subject = None
         PinnedAt = None
         CreatedAt = DateTimeOffset(2026, 10, 20, 4, 17, 19, TimeSpan.Zero)
+        GuildMentions = Map.empty
       }
 
       let! window =
@@ -4033,6 +4034,74 @@ let captureTests =
       do! settleAsync()
 
       let! path = captureAsync("G2/g2-website-guild-members-dialog", window)
+      let bytes = IO.File.ReadAllBytes(path)
+      Expect.isTrue (bytes.Length > 1000) "the frame saved real pixels"
+
+      do! onUiAsync(fun () -> window.Close())
+    }
+
+    testAsync "g3-website-guild-mention-chip" {
+      let api = guildMentionsApi()
+      let! window = startShell(signedInStore(), api :> IHttp)
+
+      do!
+        onUiAsync(fun () ->
+          window.Width <- 1440.0
+          window.Height <- 900.0)
+
+      let! chipShown =
+        waitForAsync(
+          8000,
+          (fun () -> controlByName(window, "GuildMention")),
+          (fun control ->
+            control
+            |> Option.map(fun button -> button :? Button)
+            |> Option.defaultValue false)
+        )
+
+      Expect.isTrue chipShown "the guild chip never rendered"
+
+      let! tagShown = seesVisible(window, "#nosuchguild")
+      Expect.isTrue tagShown "the plain tag never rendered"
+
+      do! settleAsync()
+
+      let! path = captureAsync("G3/g3-website-guild-mention-chip", window)
+      let bytes = IO.File.ReadAllBytes(path)
+      Expect.isTrue (bytes.Length > 1000) "the frame saved real pixels"
+
+      do! onUiAsync(fun () -> window.Close())
+    }
+
+    testAsync "g3-website-guild-board-replies" {
+      let api = guildRepliesApi()
+      let! window = startShell(signedInStore(), api :> IHttp)
+
+      do!
+        onUiAsync(fun () ->
+          window.Width <- 1440.0
+          window.Height <- 900.0)
+
+      let! rustShown = seesVisible(window, "Rustaceans")
+      Expect.isTrue rustShown "Rustaceans sidebar row never rendered"
+
+      do! clickNamed(window, "JoinedGuildRow_rust")
+
+      let! liveContext = seesVisible(window, "replying to @ada")
+      Expect.isTrue liveContext "the live reply context never rendered"
+
+      let! deletedContext = seesVisible(window, "replying to [deleted]")
+      Expect.isTrue deletedContext "the deleted reply context never rendered"
+
+      let! viewThread = seesVisible(window, "View full thread")
+      Expect.isTrue viewThread "the View full thread action never rendered"
+
+      let! pinShown = seesVisible(window, "Pin to board")
+      Expect.isTrue pinShown "the top-level pin action never rendered"
+
+      do! settleAsync()
+
+      let! path = captureAsync("G3/g3-website-guild-board-replies", window)
       let bytes = IO.File.ReadAllBytes(path)
       Expect.isTrue (bytes.Length > 1000) "the frame saved real pixels"
 

@@ -4827,4 +4827,190 @@ let guildApiTests =
       | Error(Refused(404, None, "Not Found")) -> ()
       | other -> failtestf "expected 404 refusal: %A" other
     }
+
+    testCase
+      "a commit decodes guild_mentions when present, empty, or omitted"
+      (fun () ->
+        let rustMentions =
+          "\"guild_mentions\":{\"rust\":{\"handle\":\"rust\",\"name\":\"Rustaceans\",\"emoji\":\"🦀\",\"icon_url\":null}}"
+
+        let named =
+          commitJson.Replace(
+            "\"status\":\"approved\"",
+            $"\"status\":\"approved\",{rustMentions}"
+          )
+
+        let empty =
+          commitJson.Replace(
+            "\"status\":\"approved\"",
+            "\"status\":\"approved\",\"guild_mentions\":{}"
+          )
+
+        let page =
+          CommitNode.decodePage(pageOf(named + "," + empty + "," + commitJson))
+
+        match page with
+        | Ok page ->
+          let maps =
+            page.Items
+            |> List.map(function
+              | LiveCommit commit -> commit.GuildMentions
+              | Tombstone _ -> failtest "expected live commits")
+
+          Expect.equal
+            [
+              Map.ofList [
+                "rust",
+                {
+                  Handle = "rust"
+                  Name = "Rustaceans"
+                  Emoji = "🦀"
+                  IconUrl = None
+                }
+              ]
+              Map.empty
+              Map.empty
+            ]
+            maps
+            "present, empty object, omitted"
+        | Error failure -> failtestf "%A" failure)
+
+    testCase "a poll option decodes the guilds its hashtags name" (fun () ->
+      let page = CommitNode.decodePage(pageOf richCommitJson)
+
+      match page with
+      | Ok page ->
+        let option =
+          match page.Items with
+          | [ LiveCommit commit ] ->
+            match commit.Poll with
+            | Some poll -> poll.Options |> List.exactlyOne
+            | None -> failtest "the poll never decoded"
+          | _ -> failtest "expected one live commit"
+
+        Expect.equal Map.empty option.GuildMentions "no map on the option"
+
+        let named =
+          richCommitJson.Replace(
+            "\"percentage\":67}",
+            "\"percentage\":67,\"guild_mentions\":{\"rust\":{\"handle\":\"rust\",\"name\":\"Rustaceans\",\"emoji\":\"🦀\",\"icon_url\":null}}}"
+          )
+
+        match CommitNode.decodePage(pageOf named) with
+        | Ok page ->
+          match page.Items with
+          | [ LiveCommit commit ] ->
+            match commit.Poll with
+            | Some poll ->
+              let option = poll.Options |> List.exactlyOne
+
+              Expect.equal
+                "Rustaceans"
+                (option.GuildMentions["rust"].Name)
+                "the option's guild map"
+            | None -> failtest "the named poll never decoded"
+          | _ -> failtest "expected one live commit"
+        | Error failure -> failtestf "%A" failure
+      | Error failure -> failtestf "%A" failure)
+
+    testCase
+      "a translation's body decodes the guilds its hashtags name"
+      (fun () ->
+        let named =
+          commitJson.Replace(
+            "\"status\":\"approved\"",
+            "\"status\":\"approved\",\"translation\":{\"language\":\"en\",\"source_language\":\"de\",\"source_name\":\"German\",\"available\":true,\"translated\":{\"body_segments\":[{\"type\":\"text\",\"text\":\"It was DNS.\"}],\"preview_segments\":null,\"guild_mentions\":{\"rust\":{\"handle\":\"rust\",\"name\":\"Rustaceans\",\"emoji\":\"🦀\",\"icon_url\":null}}}}"
+          )
+
+        let page = CommitNode.decodePage(pageOf named)
+
+        match page with
+        | Ok page ->
+          match page.Items with
+          | [ LiveCommit commit ] ->
+            match commit.Translation with
+            | Some { Translated = Some translated } ->
+              Expect.equal
+                "Rustaceans"
+                (translated.GuildMentions["rust"].Name)
+                "the translated body's guild map"
+            | other -> failtestf "expected a translated body: %A" other
+          | _ -> failtest "expected one live commit"
+        | Error failure -> failtestf "%A" failure)
+
+    testCase "a preview decodes the guilds the draft's hashtags name" (fun () ->
+      let response =
+        """{"data":{"body":"Pair with #rust","body_segments":[],"preview_segments":null,"mentions":[],"guild_mentions":{"rust":{"handle":"rust","name":"Rustaceans","emoji":"🦀","icon_url":null}}}}"""
+
+      match CommitPreview.decode response with
+      | Ok preview ->
+        Expect.equal
+          "Rustaceans"
+          (preview.GuildMentions["rust"].Name)
+          "the draft's guild map"
+      | Error failure -> failtestf "%A" failure)
+
+    testAsync
+      "a board page carries root commits beside replies with live and deleted parents" {
+      let rootId = "018f4c1e-6f8a-7c3a-9b2d-5e6f7a8b9c0d"
+      let deletedId = "018f4c1e-bbbb-7c3a-9b2d-5e6f7a8b9c0d"
+
+      let replyOf(parentId: string, parent: string) =
+        commitJson.Replace(
+          "\"parent_id\":null",
+          $"\"parent_id\":\"{parentId}\",\"parent\":{parent}"
+        )
+
+      let liveParent = replyOf(rootId, commitJson)
+      let deletedParent = replyOf(deletedId, tombstoneJson)
+
+      let boardJson =
+        sprintf
+          """{"data":[%s],"links":{"next":null},"meta":{"current_page":1,"per_page":30},"guild":%s,"pinned_commit":null,"can_moderate":false}"""
+          (liveParent + "," + deletedParent + "," + commitJson)
+          guildRowJson
+
+      let http = CapturingHttp(ok boardJson)
+
+      let request: Guilds.ShowRequest = {
+        KeyFile = "key-file"
+        Handle = "rust"
+        Page = 1
+      }
+
+      let! (outcome: Result<GuildBoard, TestError>) =
+        Guilds.show(envFor http, request)
+
+      match outcome with
+      | Ok board ->
+        Expect.equal 3 board.Items.Length "rows"
+
+        let reply = board.Items |> List.item 0
+        let deleted = board.Items |> List.item 1
+        let root = board.Items |> List.item 2
+
+        match reply, deleted, root with
+        | LiveCommit reply, LiveCommit deleted, LiveCommit root ->
+          Expect.equal (Some rootId) reply.ParentId "the reply's parent id"
+
+          let liveParent =
+            match reply.Parent with
+            | Some(LiveCommit parent) -> parent
+            | other -> failtestf "expected a live parent: %A" other
+
+          Expect.equal rootId liveParent.Id "the live parent"
+
+          Expect.equal (Some deletedId) deleted.ParentId "the gone parent id"
+
+          let goneParent =
+            match deleted.Parent with
+            | Some(Tombstone stone) -> stone
+            | other -> failtestf "expected a tombstone parent: %A" other
+
+          Expect.equal deletedId goneParent.Id "the tombstone parent"
+
+          Expect.isNone root.ParentId "the root stands alone"
+        | _ -> failtest "expected live commits"
+      | Error error -> failtestf "%A" error
+    }
   ]

@@ -404,6 +404,7 @@ let tests =
         VotesCount = Some 1
         Voted = false
         Percentage = Some 25
+        GuildMentions = Map.empty
       }
 
       let poll: Poll = {

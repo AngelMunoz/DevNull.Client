@@ -113,8 +113,13 @@ jobs:
         include:
           - runs-on: ubuntu-latest
             rid: linux-x64
+            project: src/DevNull.Client.Linux
           - runs-on: windows-latest
             rid: win-x64
+            project: src/DevNull.Client.Windows
+          - runs-on: windows-11-arm
+            rid: win-arm64
+            project: src/DevNull.Client.Windows
     runs-on: ${{ matrix.runs-on }}
     steps:
       - uses: actions/checkout@v6
@@ -137,9 +142,7 @@ jobs:
       - name: Publish (Native AOT)
         shell: bash
         run: >
-          project=src/DevNull.Client.Linux;
-          if [ "${{ matrix.rid }}" = "win-x64" ]; then project=src/DevNull.Client.Windows; fi;
-          dotnet publish "$project" -c Release -r ${{ matrix.rid }}
+          dotnet publish "${{ matrix.project }}" -c Release -r ${{ matrix.rid }}
           -p:PublishAot=true -p:TreatWarningsAsErrors=true
           -p:DebugType=none -p:DebugSymbols=false
           -o publish
@@ -264,11 +267,16 @@ jobs:
       - name: Scoop manifest
         shell: bash
         run: |
-          zip="DevNull.Client-${{ needs.prepare.outputs.version }}-win-x64.zip"
-          hash="$(sha256sum "artifacts/$zip" | cut -d' ' -f1)"
-          printf '%s  %s\n' "$hash" "$zip" > "artifacts/$zip.sha256"
-          sed -e "s/@VERSION@/${{ needs.prepare.outputs.version }}/g" \
-              -e "s/@HASH@/$hash/g" \
+          version="${{ needs.prepare.outputs.version }}"
+          zip_x64="DevNull.Client-${version}-win-x64.zip"
+          zip_arm64="DevNull.Client-${version}-win-arm64.zip"
+          hash_x64="$(sha256sum "artifacts/$zip_x64" | cut -d' ' -f1)"
+          hash_arm64="$(sha256sum "artifacts/$zip_arm64" | cut -d' ' -f1)"
+          printf '%s  %s\n' "$hash_x64" "$zip_x64" > "artifacts/$zip_x64.sha256"
+          printf '%s  %s\n' "$hash_arm64" "$zip_arm64" > "artifacts/$zip_arm64.sha256"
+          sed -e "s/@VERSION@/$version/g" \
+              -e "s/@HASH_X64@/$hash_x64/g" \
+              -e "s/@HASH_ARM64@/$hash_arm64/g" \
               .github/scoop/devnull-client.json > artifacts/devnull-client.json
 
       - name: Create Release

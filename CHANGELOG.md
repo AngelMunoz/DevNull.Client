@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Windows:** Native ARM64 builds now ship alongside x64 releases, and Scoop installs the matching native build automatically on ARM64 devices.
+
 ## [0.18.1] - 2026-11-22
 
 ### Added

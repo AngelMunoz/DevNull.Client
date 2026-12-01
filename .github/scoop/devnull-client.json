@@ -6,7 +6,11 @@
     "architecture": {
         "64bit": {
             "url": "https://github.com/AngelMunoz/DevNull.Client/releases/download/v@VERSION@/DevNull.Client-@VERSION@-win-x64.zip",
-            "hash": "@HASH@"
+            "hash": "@HASH_X64@"
+        },
+        "arm64": {
+            "url": "https://github.com/AngelMunoz/DevNull.Client/releases/download/v@VERSION@/DevNull.Client-@VERSION@-win-arm64.zip",
+            "hash": "@HASH_ARM64@"
         }
     },
     "bin": [
@@ -19,6 +23,12 @@
         "architecture": {
             "64bit": {
                 "url": "https://github.com/AngelMunoz/DevNull.Client/releases/download/v$version/DevNull.Client-$version-win-x64.zip",
+                "hash": {
+                    "url": "$url.sha256"
+                }
+            },
+            "arm64": {
+                "url": "https://github.com/AngelMunoz/DevNull.Client/releases/download/v$version/DevNull.Client-$version-win-arm64.zip",
                 "hash": {
                     "url": "$url.sha256"
                 }

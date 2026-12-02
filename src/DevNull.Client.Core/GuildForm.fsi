@@ -14,6 +14,10 @@ type GuildFormError<'e> =
   static abstract GuildNameHandleMismatch: hashtag: string -> 'e
   static abstract GuildEmojiUnknown: emoji: string -> 'e
   static abstract GuildIconTooLarge: fileName: string * size: int -> 'e
+
+  static abstract GuildIconDimensionsTooLarge:
+    fileName: string * width: int * height: int -> 'e
+
   static abstract GuildIconUnsupported: fileName: string -> 'e
   static abstract TooManyGuildIcons: count: int -> 'e
 
@@ -141,13 +145,13 @@ module GuildIcons =
   /// How many icons one form stages: exactly one at most.
   val MaxCount: int
 
-  /// The widest and tallest icon accepted, in pixels. The pixel bounds
-  /// need a decode the protocol layer stays free of, so the surface
-  /// that stages the bytes reads them against this bound.
+  /// The widest and tallest icon accepted, in pixels. Enforced by
+  /// `parse` from the image header without decoding pixels.
   val MaxPixels: int
 
   /// Checks the staged files and parses the one icon they carry: none
-  /// staged is no icon.
+  /// staged is no icon. Enforces count, byte size, format, and pixel
+  /// dimensions.
   val parse:
     images: ImageAttachment list -> Result<GuildIcon option, 'e>
       when GuildFormError<'e>

@@ -1400,11 +1400,8 @@ module Guilds =
       )
   }
 
-  /// One guild to create, or one paused guild to claim: the parsed
-  /// form, whose icon — when staged — rides the multipart.
   type CreateRequest = { KeyFile: string; Guild: NewGuild }
 
-  /// One guild to edit: the parsed form for the handle it names.
   type UpdateRequest = {
     KeyFile: string
     Handle: string
@@ -1478,15 +1475,12 @@ module Guilds =
     and Rejected<'e>
     and DecodeError<'e>>
     (env: 'env, requested: Async<Result<HttpRequest, 'e>>)
-    : Async<Result<GuildOutcome, 'e>> = async {
+    : Async<Result<GuildOutcome, 'e>> = asyncEx {
     match! requested with
     | Error error -> return Error error
     | Ok signed -> return! sendOutcome(env, signed)
   }
 
-  /// Creates one guild, or claims one paused guild. An icon rides the
-  /// images-namespace multipart with the JSON in its payload part; the
-  /// body rides plain signed JSON without one.
   let create<'env, 'e
     when 'env :> IProvideClock
     and 'env :> IProvideNonceSource
@@ -1529,8 +1523,6 @@ module Guilds =
 
     sendForm(env, requested)
 
-  /// Edits one guild. The handle is not editable; the body always
-  /// carries the removal flag, and a staged icon rides the multipart.
   let update<'env, 'e
     when 'env :> IProvideClock
     and 'env :> IProvideNonceSource

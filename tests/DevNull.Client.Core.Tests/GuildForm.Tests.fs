@@ -93,6 +93,20 @@ let domainTests =
           Expect.equal "2fast" raw "the raw travels"
         | other -> failtestf "expected GuildHandleInvalid: %A" other)
 
+    testCase "an uppercase handle refuses the handle rule" (fun () ->
+      match GuildHandles.parse<TestError> "Rust" with
+      | Error(GuildHandleInvalid raw) ->
+        Expect.equal "Rust" raw "the raw travels"
+      | other -> failtestf "expected GuildHandleInvalid: %A" other)
+
+    testCase
+      "a handle with a trailing newline refuses the handle rule"
+      (fun () ->
+        match GuildHandles.parse<TestError> "rust\n" with
+        | Error(GuildHandleInvalid raw) ->
+          Expect.equal "rust\n" raw "the raw travels"
+        | other -> failtestf "expected GuildHandleInvalid: %A" other)
+
     testCase "a name of exactly 60 code points parses" (fun () ->
       let name = String.replicate 60 "a"
 
@@ -164,6 +178,22 @@ let domainTests =
       | Error(GuildIconUnsupported fileName) ->
         Expect.equal "cat.gif" fileName "the file"
       | other -> failtestf "expected GuildIconUnsupported: %A" other)
+
+    testCase "a png wider than 6000 pixels refuses" (fun () ->
+      let wide = Array.copy pngBytes
+      wide[16] <- 0x00uy
+      wide[17] <- 0x00uy
+      wide[18] <- 0x17uy
+      wide[19] <- 0x71uy
+
+      let icon: ImageAttachment = { FileName = "wide.png"; Bytes = wide }
+
+      match GuildIcons.parse<TestError> [ icon ] with
+      | Error(GuildIconDimensionsTooLarge(fileName, width, height)) ->
+        Expect.equal "wide.png" fileName "the file"
+        Expect.equal 6001 width "width"
+        Expect.equal 1 height "height"
+      | other -> failtestf "expected GuildIconDimensionsTooLarge: %A" other)
 
     testCase "one png parses to an icon with its hash" (fun () ->
       match GuildIcons.parse<TestError> [ stagedImage "icon.png" ] with

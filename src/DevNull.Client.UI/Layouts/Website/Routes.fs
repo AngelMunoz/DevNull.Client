@@ -237,8 +237,9 @@ type GuildRoute = {
 // The guild directory: every guild the signed API lists, searched and
 // paged by the surface itself, with the create form's layer above it —
 // the host owns the dialog. A row opens the guild's board page; a
-// published create opens the new board, and a waiting-for-review
-// answer stands as a notice line above the directory.
+// published create refreshes joined guilds and opens the new board,
+// and a waiting-for-review answer stands as a notice line above the
+// directory.
 let guildsPage
   (
     env:
@@ -278,7 +279,7 @@ let guildsPage
 
       let layer =
         DialogChrome.layer {
-          Open = openForm :> IObservable<bool>
+          Open = openForm
           Content =
             fun () ->
               GuildFormDialog.Page {
@@ -287,6 +288,8 @@ let guildsPage
                 Mode = Create
                 OnSaved =
                   fun guild ->
+                    route.JoinedGuilds.Refresh()
+
                     go(
                       env,
                       route.Nav,
@@ -295,7 +298,6 @@ let guildsPage
                 OnPending = fun message -> notice.OnNext(ValueSome message)
                 Close = fun () -> openForm.OnNext false
               }
-              :> Control
           Scrim = true
           OnScrimClick = ValueSome(fun () -> openForm.OnNext false)
           Place = DialogChrome.Center
@@ -320,9 +322,8 @@ let guildsPage
       // over it.
       let page = Grid()
       page.RowDefinitions <- RowDefinitions("Auto,*")
-      page.Children(noticeLine.Row(0), directory.Row(1))
 
-      Grid().Children(page, layer)
+      Grid().Children(page.Children(noticeLine.Row(0), directory.Row(1)), layer)
   )
 
 // One guild's board: the identity card over the board feed the signed

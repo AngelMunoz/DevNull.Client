@@ -60,6 +60,7 @@ type AppError =
   | GuildNameHandleMismatch of hashtag: string
   | GuildEmojiUnknown of emoji: string
   | GuildIconTooLarge of fileName: string * size: int
+  | GuildIconDimensionsTooLarge of fileName: string * width: int * height: int
   | GuildIconUnsupported of fileName: string
   | TooManyGuildIcons of count: int
 
@@ -176,6 +177,9 @@ type AppError =
     static member GuildIconTooLarge(fileName, size) =
       GuildIconTooLarge(fileName, size)
 
+    static member GuildIconDimensionsTooLarge(fileName, width, height) =
+      GuildIconDimensionsTooLarge(fileName, width, height)
+
     static member GuildIconUnsupported fileName = GuildIconUnsupported fileName
 
     static member TooManyGuildIcons count = TooManyGuildIcons count
@@ -277,6 +281,8 @@ let describe error =
   | GuildEmojiUnknown emoji -> $"{emoji} is not an emoji the catalog carries."
   | GuildIconTooLarge(fileName, size) ->
     $"The icon is larger than 2 MB; {fileName} is {size} bytes."
+  | GuildIconDimensionsTooLarge(fileName, width, height) ->
+    $"The icon must be at most {GuildIcons.MaxPixels}×{GuildIcons.MaxPixels} pixels; {fileName} is {width}×{height}."
   | GuildIconUnsupported fileName ->
     $"{fileName} is not a JPEG, PNG, or WebP image."
   | TooManyGuildIcons count -> $"A guild takes at most 1 icon, got {count}."

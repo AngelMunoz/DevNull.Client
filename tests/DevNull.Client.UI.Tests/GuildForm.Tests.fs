@@ -14,6 +14,7 @@ open Avalonia.Input
 open Avalonia.VisualTree
 open Expecto
 
+open DevNull.Client.Core.Commit
 open DevNull.Client.Core.Http
 open DevNull.Client.UI.Tests.App
 open DevNull.Client.UI.Tests.Fixtures
@@ -25,6 +26,21 @@ let formGuildJson(name: string) : string =
   sprintf
     """{"handle":"rust","name":"%s","description":"Systems programming without the footguns.","emoji":"🦀","icon_url":"https://dev-null.sh/commit-images/icon-rust","member_count":412,"is_joined":false,"is_muted":false,"is_paused":false,"html_url":"https://dev-null.sh/guilds/rust"}"""
     name
+
+/// A paused Rust guild row for testing the claim flow.
+let pausedBoardJson: string =
+  sprintf
+    """{"data":[%s],"links":{"next":null},"meta":{"current_page":1,"per_page":30},"guild":{"handle":"rust","name":"Rust","description":"Systems programming without the footguns.","emoji":"🦀","icon_url":null,"member_count":412,"is_joined":true,"is_muted":false,"is_paused":true,"html_url":"https://dev-null.sh/guilds/rust"},"pinned_commit":null,"can_moderate":false}"""
+    commitJson
+
+/// A PNG header claiming 6001x1 pixels for testing inline icon dimension refusal.
+let widePngBytes: byte array =
+  let bytes = Array.copy imageBytes
+  bytes[16] <- 0x00uy
+  bytes[17] <- 0x00uy
+  bytes[18] <- 0x17uy
+  bytes[19] <- 0x71uy
+  bytes
 
 /// The directory page the create flow opens the form from.
 let directoryPageJson =
@@ -118,9 +134,8 @@ let showsNamedText(window: Window, name: string, text: string) : Async<bool> =
 let pickFirstEmoji(window: Window) : Async<unit> =
   pickFirstEmojiFrom(window, "GuildFormEmoji")
 
-/// Opens the directory and the create form, types the fields, and
-/// picks an emoji, so a submit test starts armed.
-let armCreateForm(window: Window, api: FakeApi) : Async<unit> = async {
+/// Opens the directory and the create form.
+let openCreateForm(window: Window, api: FakeApi) : Async<unit> = async {
   do! clickWhenShown(window, "Guilds")
 
   let! navigated =
@@ -146,6 +161,17 @@ let armCreateForm(window: Window, api: FakeApi) : Async<unit> = async {
 
   let! dialogShown = seesVisible(window, "Create a guild")
   Expect.isTrue dialogShown "the create form never opened"
+}
+
+/// Opens the directory and the create form, types the fields, and
+/// picks an emoji, so a submit test starts armed.
+let armCreateForm(window: Window, api: FakeApi) : Async<unit> = async {
+  do! openCreateForm(window, api)
+
+  let! initialCounter =
+    showsNamedText(window, "GuildFormDescriptionCounter", "0 / 500")
+
+  Expect.isTrue initialCounter "the description counter never showed 0 / 500"
 
   do! typeInto(window, "GuildFormName", "Rust")
 
@@ -153,13 +179,21 @@ let armCreateForm(window: Window, api: FakeApi) : Async<unit> = async {
   Expect.isTrue preview "the live hashtag preview never showed #rust"
 
   do! typeInto(window, "GuildFormDescription", "Systems programming.")
+
+  let! updatedCounter =
+    showsNamedText(window, "GuildFormDescriptionCounter", "20 / 500")
+
+  Expect.isTrue
+    updatedCounter
+    "the description counter never updated to 20 / 500"
+
   do! pickFirstEmoji window
 }
 
 let tests =
   testList "website guild form" [
     testCaseAsync
-      "create navigates to the new guild's board on a published answer"
+      "create navigates to the new guild's board and refreshes joined guilds on a published answer"
       (async {
         let created = ok(sprintf "{\"data\":%s}" (formGuildJson "Rust"))
 
@@ -167,6 +201,13 @@ let tests =
         let! window = startShell(signedInStore(), api :> IHttp)
 
         do! armCreateForm(window, api)
+
+        let joinedReadsBefore =
+          api.Requests
+          |> List.filter(fun req ->
+            req.Method = "GET" && req.Target = "/api/v1/me/guilds")
+          |> List.length
+
         do! clickNamed(window, "GuildFormSubmit")
 
         let! posted =
@@ -180,6 +221,21 @@ let tests =
           )
 
         Expect.isTrue posted "the create POST never went out"
+
+        let! refreshed =
+          waitForAsync(
+            8000,
+            (fun () ->
+              api.Requests
+              |> List.filter(fun req ->
+                req.Method = "GET" && req.Target = "/api/v1/me/guilds")
+              |> List.length),
+            (fun count -> count > joinedReadsBefore)
+          )
+
+        Expect.isTrue
+          refreshed
+          "creating a guild never refreshed GET /api/v1/me/guilds"
 
         let! boardShown = seesVisible(window, "Bulletin board · Latest commits")
         Expect.isTrue boardShown "the new guild's board never opened"
@@ -297,6 +353,107 @@ let tests =
         Expect.isTrue
           editAppeared
           "the Edit guild action showed for a non-moderator"
+
+        do! onUiAsync(fun () -> window.Close())
+      })
+
+    testCaseAsync
+      "claim mode displays the target hashtag before typing"
+      (async {
+        let api =
+          FakeApi(fun request ->
+            if
+              request.Method = "GET" && request.Target = "/api/v1/me/guilds"
+            then
+              ok joinedGuildsJson
+            elif
+              request.Method = "PUT"
+              && request.Target = "/api/v1/guilds/rust/read"
+            then
+              noContent
+            elif
+              request.Method = "GET"
+              && request.Target.StartsWith "/api/v1/guilds/rust"
+            then
+              ok pausedBoardJson
+            elif request.Target.StartsWith "/api/v1/log/" then
+              ok logPageJson
+            else
+              (match accountAnswer request with
+               | ValueSome answer -> answer
+               | ValueNone -> ok "{}"))
+
+        let! window = startShell(signedInStore(), api :> IHttp)
+
+        let! rustShown = seesVisible(window, "Rustaceans")
+        Expect.isTrue rustShown "Rustaceans row never appeared"
+
+        do! clickNamed(window, "JoinedGuildRow_rust")
+
+        let! claimShown =
+          waitForAsync(
+            8000,
+            (fun () -> controlByName(window, "GuildClaimButton")),
+            Option.isSome
+          )
+
+        Expect.isTrue claimShown "the Claim guild button never appeared"
+
+        do! clickNamed(window, "GuildClaimButton")
+
+        let! dialogShown = seesVisible(window, "Create a guild")
+        Expect.isTrue dialogShown "the claim form never opened"
+
+        let! targetShown =
+          showsNamedText(
+            window,
+            "GuildFormHashtag",
+            "Claiming #rust — enter a matching display name"
+          )
+
+        Expect.isTrue
+          targetShown
+          "the claim form never displayed #rust before typing"
+
+        do! onUiAsync(fun () -> window.Close())
+      })
+
+    testCaseAsync
+      "picking an icon wider than 6000 pixels refuses inline without sending"
+      (async {
+        let attachments = FakeAttachments()
+
+        attachments.PickResponse <- [
+          {
+            FileName = "wide.png"
+            Bytes = widePngBytes
+          }
+        ]
+
+        let api = guildFormApi(ok "{}", ok "{}")
+
+        let! window = startShellWith(signedInStore(), api :> IHttp, attachments)
+
+        do! openCreateForm(window, api)
+        do! clickNamed(window, "GuildFormIcon")
+
+        let! refusedInline =
+          showsNamedText(
+            window,
+            "GuildFormFailure",
+            "The icon must be at most 6000×6000 pixels (got 6001×1)."
+          )
+
+        Expect.isTrue
+          refusedInline
+          "the >6000px icon refusal never showed inline"
+
+        let sentCreate =
+          api.Requests
+          |> List.exists(fun req ->
+            req.Method = "POST" && req.Target = "/api/v1/guilds")
+
+        Expect.isFalse sentCreate "a create request should not have been sent"
 
         do! onUiAsync(fun () -> window.Close())
       })

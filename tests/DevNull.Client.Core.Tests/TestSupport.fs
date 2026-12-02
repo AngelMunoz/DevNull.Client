@@ -61,6 +61,7 @@ type TestError =
   | GuildNameHandleMismatch of hashtag: string
   | GuildEmojiUnknown of emoji: string
   | GuildIconTooLarge of fileName: string * size: int
+  | GuildIconDimensionsTooLarge of fileName: string * width: int * height: int
   | GuildIconUnsupported of fileName: string
   | TooManyGuildIcons of count: int
 
@@ -176,6 +177,9 @@ type TestError =
 
     static member GuildIconTooLarge(fileName, size) =
       GuildIconTooLarge(fileName, size)
+
+    static member GuildIconDimensionsTooLarge(fileName, width, height) =
+      GuildIconDimensionsTooLarge(fileName, width, height)
 
     static member GuildIconUnsupported fileName = GuildIconUnsupported fileName
 

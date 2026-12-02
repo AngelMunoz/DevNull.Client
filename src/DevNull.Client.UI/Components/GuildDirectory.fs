@@ -82,6 +82,7 @@ module State =
     | MuteToggled of Guild
     | MuteDone of handle: string * muting: bool * Result<unit, AppError>
     | Opened of Guild
+    | CreateRequested
 
   let read(env: 'env, signedIn: SignedInSession, ask: Ask) = asyncEx {
     let! outcome =
@@ -296,6 +297,7 @@ module State =
         notify
       | Error _ -> { model with Busy = nextBusy }, Cmd.none
     | Opened guild -> model, Cmd.ofAction(fun () -> props.OnOpen guild)
+    | CreateRequested -> model, Cmd.ofAction props.OnCreate
 
 let view
   (props: Props<'env>)
@@ -324,7 +326,7 @@ let view
       .Padding(10.0, 6.0)
       .VerticalAlignment(VerticalAlignment.Center)
       .Content("Create a guild")
-      .OnClickHandler(fun _ _ -> props.OnCreate())
+      .OnClickHandler(fun _ _ -> dispatch State.CreateRequested)
 
   let headerBar =
     DockPanel()

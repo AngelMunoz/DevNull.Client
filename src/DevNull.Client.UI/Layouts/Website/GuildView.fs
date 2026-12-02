@@ -70,10 +70,8 @@ type Props<'env
 
 module State =
 
-  /// The form the page holds open, whole: the claim of this paused
-  /// guild by its handle, or the edit of it by its moderator. The
-  /// header builds the mode where the click happens, so the dialog
-  /// reads it at once on the open edge.
+  // The form the page holds open, whole: the claim of this paused
+  // guild by its handle, or the edit of it by its moderator.
   type FormOpen = GuildFormDialog.FormMode
 
   type ReportState = {
@@ -1788,35 +1786,19 @@ let view
       Place = DialogChrome.Center
     }
 
-  // The guild form's layer: the dialog mounts on the rising edge with
-  // the mode the state already holds, read the way a mount edge reads
-  // the model — one value, synchronous, so the page is whole before
-  // the layer shows it. The layer discards the page on close, which
-  // ends the dialog's program with its attachment.
   let formLayer =
-    DialogChrome.layer {
-      Open =
-        model |> Observable.map _.Form.IsSome |> Observable.distinctUntilChanged
+    DialogChrome.layerOf {
+      Choice = model |> Observable.map _.Form
       Content =
-        fun () ->
-          let page(mode: GuildFormDialog.FormMode) : Control =
-            GuildFormDialog.Page {
-              Env = props.Env
-              Session = props.Session
-              Mode = mode
-              OnSaved = fun _ -> dispatch State.FormSaved
-              OnPending = fun message -> dispatch(State.FormPending message)
-              Close = fun () -> dispatch State.FormClosed
-            }
-
-          let opened =
-            model
-            |> Observable.first
-            |> Observable.toEnumerable
-            |> Seq.tryHead
-            |> Option.bind(_.Form >> ValueOption.toOption)
-
-          opened |> Option.map page |> Option.defaultValue(Panel() :> Control)
+        fun mode ->
+          GuildFormDialog.Page {
+            Env = props.Env
+            Session = props.Session
+            Mode = mode
+            OnSaved = fun _ -> dispatch State.FormSaved
+            OnPending = fun message -> dispatch(State.FormPending message)
+            Close = fun () -> dispatch State.FormClosed
+          }
       Scrim = true
       OnScrimClick = ValueSome(fun () -> dispatch State.FormClosed)
       Place = DialogChrome.Center

@@ -4,7 +4,6 @@ open System
 open Avalonia
 open Avalonia.Controls
 open Avalonia.Controls.Primitives
-open Avalonia.Interactivity
 open Avalonia.Layout
 open Avalonia.Media
 open NXUI.Extensions
@@ -21,6 +20,7 @@ open DevNull.Client.Core.Capabilities
 open DevNull.Client.Core.Commit
 open DevNull.Client.Core.GuildForm
 open DevNull.Client.Core.Http
+open DevNull.Client.Core.Types
 open DevNull.Client.Env
 open DevNull.Client.Errors
 open DevNull.Client.Icons
@@ -53,8 +53,8 @@ type Props<'env
 
 module State =
 
-  /// The armed cell the picker walks, the way the composer's own
-  /// picker rides.
+  // The armed cell the picker walks, the way the composer's own
+  // picker rides.
   [<Struct>]
   type EmojiState = {
     Open: bool
@@ -62,6 +62,10 @@ module State =
     Active: int
     Selection: int * int
   }
+
+  type ParsedForm =
+    | CreateForm of NewGuild
+    | EditForm of handle: string * form: EditGuild
 
   type Model = {
     Name: string
@@ -86,7 +90,7 @@ module State =
     | IconRequested
     | IconStaged of staged: ImageAttachment list
     | IconRemoved
-    | RemoveIconSet of checked: bool
+    | RemoveIconSet of remove: bool
     | SubmitRequested
     | SendDone of outcome: Result<GuildOutcome, AppError>
     | CloseRequested
@@ -150,13 +154,13 @@ module State =
     | GuildNameHandleMismatch _ -> "Guild display name doesn't match hashtag"
     | GuildEmojiUnknown _ -> "Pick an emoji from the catalog."
     | GuildIconTooLarge _ -> "The icon is larger than 2 MB."
+    | GuildIconDimensionsTooLarge(_, width, height) ->
+      $"The icon must be at most {GuildIcons.MaxPixels}×{GuildIcons.MaxPixels} pixels (got {width}×{height})."
     | GuildIconUnsupported _ -> "The icon must be a JPEG, PNG, or WebP image."
     | TooManyGuildIcons _ -> "A guild takes at most 1 icon."
     | other -> describe other
 
-  // The create form parses whole; the edit form parses against its own
-  // pieces and borrows the create shape for the send.
-  let formOf(mode: FormMode, model: Model) : Result<NewGuild, AppError> =
+  let formOf(mode: FormMode, model: Model) : Result<ParsedForm, AppError> =
     let icon = model.Icon |> Option.map List.singleton |> Option.defaultValue []
 
     match mode with
@@ -169,13 +173,7 @@ module State =
         RemoveIcon = model.RemoveIcon
         Handle = guild.Handle
       }
-      |> Result.map(fun edited -> {
-        Name = edited.Name
-        Description = edited.Description
-        Emoji = edited.Emoji
-        Handle = None
-        Icon = edited.Icon
-      })
+      |> Result.map(fun edited -> EditForm(guild.Handle, edited))
     | Create ->
       parseNewGuild<AppError> {
         Name = model.Name
@@ -184,6 +182,7 @@ module State =
         Icon = icon
         Claimed = None
       }
+      |> Result.map CreateForm
     | Claim handle ->
       parseNewGuild<AppError> {
         Name = model.Name
@@ -192,6 +191,7 @@ module State =
         Icon = icon
         Claimed = Some handle
       }
+      |> Result.map CreateForm
 
   // The submit stays armed while every required field holds something;
   // the finer refusals surface on the send.
@@ -269,13 +269,21 @@ module State =
       match staged with
       | [] -> model, Cmd.none
       | [ image ] ->
-        {
-          model with
-              Icon = Some image
-              RemoveIcon = false
-              Failure = ValueNone
-        },
-        Cmd.none
+        match GuildIcons.parse<AppError> [ image ] with
+        | Ok _ ->
+          {
+            model with
+                Icon = Some image
+                RemoveIcon = false
+                Failure = ValueNone
+          },
+          Cmd.none
+        | Error error ->
+          {
+            model with
+                Failure = ValueSome(refusalLine(props.Mode, error))
+          },
+          Cmd.none
       | many ->
         {
           model with
@@ -286,7 +294,7 @@ module State =
         },
         Cmd.none
     | IconRemoved -> { model with Icon = None }, Cmd.none
-    | RemoveIconSet checked -> { model with RemoveIcon = checked }, Cmd.none
+    | RemoveIconSet remove -> { model with RemoveIcon = remove }, Cmd.none
     | CloseRequested when model.Busy -> model, Cmd.none
     | CloseRequested -> model, Cmd.ofAction props.Close
     | SubmitRequested when not(submittable model) -> model, Cmd.none
@@ -298,44 +306,35 @@ module State =
               Failure = ValueSome(refusalLine(props.Mode, error))
         },
         Cmd.none
-      | Ok form ->
-        match props.Mode with
-        | Edit guild ->
-          {
-            model with
-                Busy = true
-                Failure = ValueNone
-          },
-          Cmd.OfAsync.perform
-            Guilds.update
-            (props.Env,
-             {
-               KeyFile = props.Session.KeyFile
-               Handle = guild.Handle
-               Guild = {
-                 Name = form.Name
-                 Description = form.Description
-                 Emoji = form.Emoji
-                 RemoveIcon = model.RemoveIcon
-                 Icon = form.Icon
-               }
-             })
-            SendDone
-        | Create
-        | Claim _ ->
-          {
-            model with
-                Busy = true
-                Failure = ValueNone
-          },
-          Cmd.OfAsync.perform
-            Guilds.create
-            (props.Env,
-             {
-               KeyFile = props.Session.KeyFile
-               Guild = form
-             })
-            SendDone
+      | Ok(EditForm(handle, edited)) ->
+        {
+          model with
+              Busy = true
+              Failure = ValueNone
+        },
+        Cmd.OfAsync.perform
+          Guilds.update
+          (props.Env,
+           {
+             KeyFile = props.Session.KeyFile
+             Handle = handle
+             Guild = edited
+           })
+          SendDone
+      | Ok(CreateForm created) ->
+        {
+          model with
+              Busy = true
+              Failure = ValueNone
+        },
+        Cmd.OfAsync.perform
+          Guilds.create
+          (props.Env,
+           {
+             KeyFile = props.Session.KeyFile
+             Guild = created
+           })
+          SendDone
     | SendDone(Ok(Published guild)) ->
       { model with Busy = false },
       Cmd.batch [
@@ -358,17 +357,25 @@ module State =
 
 module Parts =
 
-  let title(mode: FormMode) : string =
+  let inline title(mode: FormMode) : string =
     match mode with
     | Edit _ -> "Edit guild"
     | Create
     | Claim _ -> "Create a guild"
 
-  let submitWord(mode: FormMode) : string =
+  let inline submitWord(mode: FormMode) : string =
     match mode with
     | Edit _ -> "Save changes"
     | Create
     | Claim _ -> "Create guild"
+
+  let inline hashtagText(mode: FormMode, name: string) : string =
+    let derived = GuildNames.hashtagOf(name.Trim())
+
+    match mode, derived with
+    | Claim handle, "" -> $"Claiming #{handle} — enter a matching display name"
+    | _, "" -> "Your hashtag appears here"
+    | _, hashtag -> "#" + hashtag
 
   let nameBox
     (model: IObservable<State.Model>, dispatch: Dispatch<State.Msg>)
@@ -387,41 +394,53 @@ module Parts =
 
   // The hashtag the name derives, the site's own preview line: mono,
   // live, and quiet until there is something to show.
-  let hashtagPreview(model: IObservable<State.Model>) : Control =
+  let hashtagPreview
+    (mode: FormMode, model: IObservable<State.Model>)
+    : Control =
     TextBlock()
       .Name("GuildFormHashtag")
       .Classes(Theme.name Theme.Mono, Theme.name Theme.FgAccent)
       .FontSize(13.0)
       .Text(
         model
-        |> Observable.map(fun current ->
-          let trimmed = current.Name.Trim()
-
-          if trimmed = "" then
-            "Your hashtag appears here"
-          else
-            "#" + GuildNames.hashtagOf trimmed)
+        |> Observable.map(fun current -> hashtagText(mode, current.Name))
         |> Observable.distinctUntilChanged
       )
 
-  let descriptionBox
+  let descriptionField
     (model: IObservable<State.Model>, dispatch: Dispatch<State.Msg>)
     : Control =
-    TextBox()
-      .Name("GuildFormDescription")
-      .MaxLength(GuildDescriptions.maxLength)
-      .AcceptsReturn(true)
-      .TextWrapping(TextWrapping.Wrap)
-      .VerticalContentAlignment(VerticalAlignment.Top)
-      .MinHeight(64.0)
-      .Text(model |> Observable.map _.Description)
-      .IsEnabled(model |> Observable.map(fun current -> not current.Busy))
-      .OnTextChangedHandler(fun box _ ->
-        box.Text
-        |> Option.ofObj
-        |> Option.defaultValue ""
-        |> State.DescriptionChanged
-        |> dispatch)
+    let box =
+      TextBox()
+        .Name("GuildFormDescription")
+        .MaxLength(GuildDescriptions.maxLength)
+        .AcceptsReturn(true)
+        .TextWrapping(TextWrapping.Wrap)
+        .VerticalContentAlignment(VerticalAlignment.Top)
+        .MinHeight(64.0)
+        .Text(model |> Observable.map _.Description)
+        .IsEnabled(model |> Observable.map(fun current -> not current.Busy))
+        .OnTextChangedHandler(fun box _ ->
+          box.Text
+          |> Option.ofObj
+          |> Option.defaultValue ""
+          |> State.DescriptionChanged
+          |> dispatch)
+
+    let counter =
+      TextBlock()
+        .Name("GuildFormDescriptionCounter")
+        .Classes(Theme.name Theme.Mono, Theme.name Theme.FgMuted)
+        .FontSize(11.0)
+        .HorizontalAlignment(HorizontalAlignment.Right)
+        .Text(
+          model
+          |> Observable.map(fun current ->
+            $"{CommitBodies.codePointCount current.Description} / {GuildDescriptions.maxLength}")
+          |> Observable.distinctUntilChanged
+        )
+
+    StackPanel().Spacing(4.0).Children(box, counter)
 
   let emojiButton
     (model: IObservable<State.Model>, dispatch: Dispatch<State.Msg>)
@@ -460,17 +479,6 @@ module Parts =
       .IsEnabled(model |> Observable.map(fun current -> not current.Busy))
       .OnClickHandler(fun _ _ -> dispatch State.IconRequested)
 
-  // The box reports the value it now holds, so the model follows the
-  // toggle and the binding's own write never flips it back.
-  let removalChanged
-    (dispatch: Dispatch<State.Msg>)
-    (box: ToggleButton)
-    (_: RoutedEventArgs)
-    =
-    box.IsChecked
-    |> Option.ofNullable
-    |> Option.iter(State.RemoveIconSet >> dispatch)
-
   let removeToggle
     (model: IObservable<State.Model>, dispatch: Dispatch<State.Msg>)
     : Control =
@@ -481,7 +489,10 @@ module Parts =
         model |> Observable.map(fun current -> Nullable current.RemoveIcon)
       )
       .IsEnabled(model |> Observable.map(fun current -> not current.Busy))
-      .OnIsCheckedChangedHandler(removalChanged dispatch)
+      .OnIsCheckedChangedHandler(fun box _ ->
+        box.IsChecked
+        |> Option.ofNullable
+        |> Option.iter(State.RemoveIconSet >> dispatch))
 
   let failureLine(model: IObservable<State.Model>) : Control =
     TextBlock()
@@ -526,8 +537,8 @@ module Parts =
 
 module View =
 
-  /// The pieces one dialog body holds: the scrolling form, the emoji
-  /// slot's hidden box, and the picker popup beside them.
+  // The pieces one dialog body holds: the scrolling form, the emoji
+  // slot's hidden box, and the picker popup beside them.
   [<Struct>]
   type Form = {
     Scroller: Control
@@ -535,8 +546,8 @@ module View =
     Picker: Control
   }
 
-  /// The icon facts one dialog reads: the standing icon's URL on the
-  /// edit form, and the cache the preview decodes through.
+  // The icon facts one dialog reads: the standing icon's URL on the
+  // edit form, and the cache the preview decodes through.
   [<Struct>]
   type IconFacts = {
     Standing: string option
@@ -562,8 +573,7 @@ module View =
           MarkHandled = false
           Description = ValueNone
         }
-        :> Control
-      | None when removing || facts.Standing.IsNone -> Panel() :> Control
+      | None when removing || facts.Standing.IsNone -> Panel()
       | None ->
         match facts.Standing with
         | Some url ->
@@ -583,7 +593,7 @@ module View =
                 ToolTip = ValueNone
               }
             )
-        | None -> Panel() :> Control
+        | None -> Panel()
 
     let slot =
       model
@@ -637,7 +647,7 @@ module View =
         Active = model |> Observable.map _.Emojis.Active
         Selection = model |> Observable.map _.Emojis.Selection
         Body = emojiBox
-        Trigger = trigger :> Control
+        Trigger = trigger
         Events =
           fun event ->
             match event with
@@ -647,18 +657,17 @@ module View =
             | Picked emoji -> dispatch(State.EmojiPicked emoji)
       }
 
+    let removeControl: Control =
+      match mode with
+      | Edit guild when guild.IconUrl.IsSome ->
+        Parts.removeToggle(model, dispatch)
+      | _ -> Panel()
+
     let iconRow =
       StackPanel()
         .Orientation(Orientation.Horizontal)
         .Spacing(8.0)
-        .Children(
-          Parts.chooseButton(model, dispatch),
-          trigger,
-          (match mode with
-           | Edit guild when guild.IconUrl.IsSome ->
-             Parts.removeToggle(model, dispatch) :> Control
-           | _ -> Panel() :> Control)
-        )
+        .Children(Parts.chooseButton(model, dispatch), trigger, removeControl)
 
     let body =
       StackPanel()
@@ -669,7 +678,7 @@ module View =
             .Classes(Theme.name Theme.Subtitle)
             .Text("Guild display name"),
           Parts.nameBox(model, dispatch),
-          Parts.hashtagPreview model,
+          Parts.hashtagPreview(mode, model),
           TextBlock()
             .Classes(Theme.name Theme.Muted)
             .TextWrapping(TextWrapping.Wrap)
@@ -677,7 +686,7 @@ module View =
               "Spaces and decoration are okay. Matching hashtags link to this guild."
             ),
           TextBlock().Classes(Theme.name Theme.Subtitle).Text("Description"),
-          Parts.descriptionBox(model, dispatch),
+          Parts.descriptionField(model, dispatch),
           TextBlock().Classes(Theme.name Theme.Subtitle).Text("Icon"),
           iconSlot(
             {
@@ -708,9 +717,9 @@ module View =
         .Content(body)
 
     {
-      Scroller = scroller :> Control
+      Scroller = scroller
       EmojiBox = emojiBox
-      Picker = picker :> Control
+      Picker = picker
     }
 
 let view

@@ -753,6 +753,32 @@ module Guilds =
   /// One guild board marked read by handle.
   type MarkReadRequest = { KeyFile: string; Handle: string }
 
+  /// One guild action addressed by handle alone: join, leave, mute, or
+  /// unmute.
+  type HandleRequest = { KeyFile: string; Handle: string }
+
+  /// One report against a guild, with parsed non-empty details.
+  type ReportRequest = {
+    KeyFile: string
+    Handle: string
+    Details: GuildReportDetails
+  }
+
+  /// One guild members page read: the guild handle and one-based page
+  /// number.
+  type MembersRequest = {
+    KeyFile: string
+    Handle: string
+    Page: int
+  }
+
+  /// One moderator board pin or unpin request.
+  type PinCommitRequest = {
+    KeyFile: string
+    Handle: string
+    CommitId: string
+  }
+
   /// Reads one page of the guild directory, twenty-four a page,
   /// ordered by member count. The server answers 404 while the feature
   /// is off for the viewer; the refusal rides the ordinary Rejected
@@ -806,6 +832,112 @@ module Guilds =
       and 'env :> IProvideNonceSource
       and 'env :> IProvideSigner
       and 'env :> IProvideHttp
+      and NonceError<'e>
+      and SigningError<'e>
+      and TransportError<'e>
+      and Rejected<'e>
+      and DecodeError<'e>
+
+  /// Joins one guild. Clears any mute on the guild.
+  val join:
+    env: 'env * request: HandleRequest -> Async<Result<unit, 'e>>
+      when 'env :> IProvideClock
+      and 'env :> IProvideNonceSource
+      and 'env :> IProvideSigner
+      and 'env :> IProvideHttp
+      and NonceError<'e>
+      and SigningError<'e>
+      and TransportError<'e>
+      and Rejected<'e>
+      and DecodeError<'e>
+
+  /// Leaves one guild.
+  val leave:
+    env: 'env * request: HandleRequest -> Async<Result<unit, 'e>>
+      when 'env :> IProvideClock
+      and 'env :> IProvideNonceSource
+      and 'env :> IProvideSigner
+      and 'env :> IProvideHttp
+      and NonceError<'e>
+      and SigningError<'e>
+      and TransportError<'e>
+      and Rejected<'e>
+      and DecodeError<'e>
+
+  /// Mutes one guild.
+  val mute:
+    env: 'env * request: HandleRequest -> Async<Result<unit, 'e>>
+      when 'env :> IProvideClock
+      and 'env :> IProvideNonceSource
+      and 'env :> IProvideSigner
+      and 'env :> IProvideHttp
+      and NonceError<'e>
+      and SigningError<'e>
+      and TransportError<'e>
+      and Rejected<'e>
+      and DecodeError<'e>
+
+  /// Unmutes one guild.
+  val unmute:
+    env: 'env * request: HandleRequest -> Async<Result<unit, 'e>>
+      when 'env :> IProvideClock
+      and 'env :> IProvideNonceSource
+      and 'env :> IProvideSigner
+      and 'env :> IProvideHttp
+      and NonceError<'e>
+      and SigningError<'e>
+      and TransportError<'e>
+      and Rejected<'e>
+      and DecodeError<'e>
+
+  /// Reports one guild with non-empty trimmed details.
+  val report:
+    env: 'env * request: ReportRequest -> Async<Result<unit, 'e>>
+      when 'env :> IProvideClock
+      and 'env :> IProvideNonceSource
+      and 'env :> IProvideSigner
+      and 'env :> IProvideHttp
+      and NonceError<'e>
+      and SigningError<'e>
+      and TransportError<'e>
+      and Rejected<'e>
+      and DecodeError<'e>
+
+  /// Reads one numbered page of a guild's members and its moderator id.
+  val members:
+    env: 'env * request: MembersRequest -> Async<Result<GuildMembersPage, 'e>>
+      when 'env :> IProvideClock
+      and 'env :> IProvideNonceSource
+      and 'env :> IProvideSigner
+      and 'env :> IProvideHttp
+      and NonceError<'e>
+      and SigningError<'e>
+      and TransportError<'e>
+      and Rejected<'e>
+      and DecodeError<'e>
+
+  /// Pins one top-level board commit to the guild board. Moderators only.
+  val pinCommit:
+    env: 'env * request: PinCommitRequest -> Async<Result<unit, 'e>>
+      when 'env :> IProvideClock
+      and 'env :> IProvideNonceSource
+      and 'env :> IProvideSigner
+      and 'env :> IProvideHttp
+      and CommitIdError<'e>
+      and NonceError<'e>
+      and SigningError<'e>
+      and TransportError<'e>
+      and Rejected<'e>
+      and DecodeError<'e>
+
+  /// Removes the board pin from one commit. Moderators only.
+  val unpinCommit:
+    env: 'env * request: PinCommitRequest -> Async<Result<unit, 'e>>
+      when 'env :> IProvideClock
+      and 'env :> IProvideNonceSource
+      and 'env :> IProvideSigner
+      and 'env :> IProvideHttp
+      and CommitIdError<'e>
       and NonceError<'e>
       and SigningError<'e>
       and TransportError<'e>

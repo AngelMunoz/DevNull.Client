@@ -224,7 +224,7 @@ let guildsPage
     env:
       #IProvideClock & #IProvideNonceSource & #IProvideSigner & #IProvideHttp & #IProvideSession & #IProvideUiClock & #IProvideImageCache & #IProvideBrowser & #IProvideLogging,
     nav: INavigable,
-    context: RouteContext
+    joinedGuilds: GuildView.JoinedGuildHooks
   ) : Control =
   signedIn(
     env,
@@ -236,6 +236,7 @@ let guildsPage
         OnOpen =
           fun guild ->
             go(env, nav, "/guilds/" + Uri.EscapeDataString guild.Handle)
+        OnChanged = ValueSome joinedGuilds.Refresh
         Title = "Guilds"
       }
   )
@@ -536,7 +537,7 @@ let build
     Route.define<Control>(
       "guilds",
       "/guilds",
-      fun context nav -> guildsPage(env, nav, context)
+      fun _ nav -> guildsPage(env, nav, joinedGuilds)
     )
     |> gated
 

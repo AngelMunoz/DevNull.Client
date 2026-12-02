@@ -2868,3 +2868,63 @@ let joinedGuildsApi() =
       (match accountAnswer request with
        | ValueSome answer -> answer
        | ValueNone -> ok "{}"))
+
+/// One moderator guild board: `can_moderate` on, a pinned commit
+/// leading the page, and two unpinned root commits behind it.
+let moderatedGuildBoardJson =
+  """{"data":[{"id":"018f4c1e-8002-7c3a-9b2d-5e6f7a8b9c0d","short_hash":"100a002","body":"Clippy pedantic caught a subtle bug.","body_segments":[],"preview_segments":null,"mentions":[],"parent_id":null,"quoted_commit_id":null,"html_url":"https://dev-null.sh/@ada/018f4c1e-8002-7c3a-9b2d-5e6f7a8b9c0d","created_at":"2026-10-20T04:20:00Z","stars_count":3,"replies_count":0,"status":"approved","is_pinned":false,"pasteis_count":0,"starred":false,"author":{"id":"01a151db-7fee-727b-a7ce-c911a7550003","handle":"ada","name":"Ada","avatar_url":null,"lane":4},"images":[],"guild":{"handle":"rust","name":"Rustaceans","emoji":"🦀","icon_url":null}},{"id":"018f4c1e-8004-7c3a-9b2d-5e6f7a8b9c0d","short_hash":"100a004","body":"Older board discussion.","body_segments":[],"preview_segments":null,"mentions":[],"parent_id":null,"quoted_commit_id":null,"html_url":"https://dev-null.sh/@kai-kou/018f4c1e-8004-7c3a-9b2d-5e6f7a8b9c0d","created_at":"2026-10-20T04:05:00Z","stars_count":1,"replies_count":0,"status":"approved","is_pinned":false,"pasteis_count":0,"starred":false,"author":{"id":"01a151db-7fee-727b-a7ce-c911a7550002","handle":"kai-kou","name":"Kai","avatar_url":null,"lane":2},"images":[],"guild":{"handle":"rust","name":"Rustaceans","emoji":"🦀","icon_url":null}}],"links":{"next":null},"meta":{"current_page":1,"per_page":30},"guild":{"handle":"rust","name":"Rustaceans","emoji":"🦀","icon_url":null,"description":"Systems programming without the footguns.","member_count":412,"is_joined":true,"is_muted":true,"is_paused":false,"html_url":"https://dev-null.sh/guilds/rust"},"pinned_commit":{"id":"018f4c1e-8001-7c3a-9b2d-5e6f7a8b9c0d","short_hash":"100a001","body":"Borrow checker saved my weekend.","body_segments":[],"preview_segments":null,"mentions":[],"parent_id":null,"quoted_commit_id":null,"html_url":"https://dev-null.sh/@kai-kou/018f4c1e-8001-7c3a-9b2d-5e6f7a8b9c0d","created_at":"2026-10-20T04:25:00Z","stars_count":5,"replies_count":1,"status":"approved","is_pinned":true,"pasteis_count":0,"starred":false,"author":{"id":"01a151db-7fee-727b-a7ce-c911a7550002","handle":"kai-kou","name":"Kai","avatar_url":null,"lane":2},"images":[],"guild":{"handle":"rust","name":"Rustaceans","emoji":"🦀","icon_url":null}},"can_moderate":true}"""
+
+/// The guild members page: the moderator (Kai) leads, two members
+/// behind, one more page standing. The viewer's own row carries the
+/// session user's id, so no follow button rides it.
+let guildMembersPageJson =
+  """{"data":[{"id":"01a151db-7fee-727b-a7ce-c911a7550002","handle":"kai-kou","name":"Kai","avatar_url":null,"bio":"Keeper of the borrow checker","lane":2,"is_followed":false,"follows_you":true},{"id":"01a151db-7fee-727b-a7ce-c911a7550003","handle":"ada","name":"Ada","avatar_url":null,"bio":null,"lane":4,"is_followed":false,"follows_you":false},{"id":"018f4c1e-6f8a-7c3a-9b2d-5e6f7a8b9c0d","handle":"octocat","name":"The Octocat","avatar_url":null,"bio":null,"lane":3,"is_followed":true,"follows_you":false}],"links":{"next":"https://dev-null.sh/api/v1/guilds/rust/members?page=2"},"meta":{"current_page":1,"last_page":2,"total":4},"moderator_id":"01a151db-7fee-727b-a7ce-c911a7550002"}"""
+
+/// The second members page: one member, no further page, no moderator.
+let guildMembersNextPageJson =
+  """{"data":[{"id":"01a151db-7fee-727b-a7ce-c911a7559999","handle":"grace","name":"Grace","avatar_url":null,"bio":null,"lane":1,"is_followed":false,"follows_you":false}],"links":{},"meta":{"current_page":2,"last_page":2,"total":4},"moderator_id":null}"""
+
+/// The api of the guild membership tests: the moderated Rustaceans
+/// board (joined and muted), its members pages, and every guild write
+/// answering settled.
+let guildMembershipApi() =
+  FakeApi(fun request ->
+    if request.Method = "GET" && request.Target = "/api/v1/me/guilds" then
+      ok joinedGuildsJson
+    elif
+      request.Method = "GET"
+      && request.Target.StartsWith "/api/v1/guilds/rust/members"
+    then
+      if request.Target.Contains "page=2" then
+        ok guildMembersNextPageJson
+      else
+        ok guildMembersPageJson
+    elif
+      request.Method = "GET" && request.Target.StartsWith "/api/v1/guilds/rust"
+    then
+      ok moderatedGuildBoardJson
+    elif
+      (request.Method = "POST" || request.Method = "DELETE")
+      && request.Target.StartsWith "/api/v1/guilds/"
+    then
+      ok "{}"
+    elif
+      request.Method = "PUT" && request.Target.StartsWith "/api/v1/guilds/"
+    then
+      ok "{}"
+    elif
+      (request.Method = "POST" || request.Method = "DELETE")
+      && request.Target.StartsWith "/api/v1/users/"
+    then
+      ok "{}"
+    elif
+      request.Method = "GET"
+      && request.Target.StartsWith "/api/v1/log/following"
+    then
+      ok followingJoinedLogJson
+    elif request.Target.StartsWith "/api/v1/log/" then
+      ok logPageJson
+    else
+      (match accountAnswer request with
+       | ValueSome answer -> answer
+       | ValueNone -> ok "{}"))

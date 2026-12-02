@@ -3967,4 +3967,76 @@ let captureTests =
       do! onUiAsync(fun () -> window.Close())
     }
 
+    testAsync "g2-website-guild-board-actions" {
+      let api = guildMembershipApi()
+      let! window = startShell(signedInStore(), api :> IHttp)
+
+      do!
+        onUiAsync(fun () ->
+          window.Width <- 1440.0
+          window.Height <- 900.0)
+
+      let! rustShown = seesVisible(window, "Rustaceans")
+      Expect.isTrue rustShown "Rustaceans sidebar row never rendered"
+
+      do! clickNamed(window, "JoinedGuildRow_rust")
+
+      let! pinnedShown = seesVisible(window, "Pinned to board")
+      Expect.isTrue pinnedShown "the pinned marker never rendered"
+
+      let! unpinShown = seesVisible(window, "Unpin from board")
+      Expect.isTrue unpinShown "the moderator Unpin action never rendered"
+
+      let! pinShown = seesVisible(window, "Pin to board")
+      Expect.isTrue pinShown "the moderator Pin action never rendered"
+
+      let! leaveShown = seesVisible(window, "Leave")
+      Expect.isTrue leaveShown "the Leave button never rendered"
+
+      do! settleAsync()
+
+      let! path = captureAsync("G2/g2-website-guild-board-actions", window)
+      let bytes = IO.File.ReadAllBytes(path)
+      Expect.isTrue (bytes.Length > 1000) "the frame saved real pixels"
+
+      do! onUiAsync(fun () -> window.Close())
+    }
+
+    testAsync "g2-website-guild-members-dialog" {
+      let api = guildMembershipApi()
+      let! window = startShell(signedInStore(), api :> IHttp)
+
+      do!
+        onUiAsync(fun () ->
+          window.Width <- 1440.0
+          window.Height <- 900.0)
+
+      let! rustShown = seesVisible(window, "Rustaceans")
+      Expect.isTrue rustShown "Rustaceans sidebar row never rendered"
+
+      do! clickNamed(window, "JoinedGuildRow_rust")
+
+      let! boardShown = seesVisible(window, "Bulletin board · Latest commits")
+      Expect.isTrue boardShown "the board never rendered"
+
+      do! clickNamed(window, "GuildMembersButton")
+
+      let! moderatorShown =
+        waitForAsync(
+          8000,
+          (fun () -> window),
+          (fun root -> hasText(root, "(moderator)") && hasText(root, "Kai"))
+        )
+
+      Expect.isTrue moderatorShown "the moderator row never rendered"
+
+      do! settleAsync()
+
+      let! path = captureAsync("G2/g2-website-guild-members-dialog", window)
+      let bytes = IO.File.ReadAllBytes(path)
+      Expect.isTrue (bytes.Length > 1000) "the frame saved real pixels"
+
+      do! onUiAsync(fun () -> window.Close())
+    }
+
   ]

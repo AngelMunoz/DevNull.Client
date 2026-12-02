@@ -1,10 +1,12 @@
 module DevNull.Client.Components.GuildRow
 
+open System
 open Avalonia
 open Avalonia.Controls
 open Avalonia.Layout
 open Avalonia.Media
 open NXUI.Extensions
+open FSharp.Control.Reactive
 open DevNull.Client
 open DevNull.Client.Components.AsyncImage
 open DevNull.Client.Core.ApiTypes
@@ -14,10 +16,18 @@ open DevNull.Client.ImageCache
 open DevNull.Client.Theme
 
 [<Struct>]
+type ActionHooks = {
+  OnJoinToggle: Guild -> unit
+  OnMuteToggle: Guild -> unit
+  Busy: IObservable<bool>
+}
+
+[<Struct>]
 type Props = {
   Guild: Guild
   Cache: ImageCacheService
   OnOpen: Guild -> unit
+  Actions: ActionHooks voption
 }
 
 // One chip of the state line: the word inside the site's chip frame.
@@ -33,9 +43,9 @@ let chip(word: string, filled: bool) : Control =
       )
 
   if filled then
-    border.Classes(Theme.name Theme.PrimarySoftBack) :> Control
+    border.Classes(Theme.name Theme.PrimarySoftBack)
   else
-    border :> Control
+    border
 
 let stateChips(guild: Guild) : Control array = [|
   if guild.IsJoined then
@@ -142,9 +152,65 @@ let view(props: Props) : Control =
         args.Handled <- true
         props.OnOpen guild)
 
-  Border()
-    .Classes(Theme.name Theme.Hairline)
-    .BorderThickness(Thickness(1.0))
-    .CornerRadius(CornerRadius 10.0)
-    .Margin(0.0, 0.0, 10.0, 10.0)
-    .Child(card)
+  let root =
+    Border()
+      .Classes(Theme.name Theme.Hairline)
+      .BorderThickness(Thickness(1.0))
+      .CornerRadius(CornerRadius 10.0)
+      .Margin(0.0, 0.0, 10.0, 10.0)
+
+  let body: Control =
+    match props.Actions with
+    | ValueNone -> card
+    | ValueSome actions ->
+      let enabled =
+        actions.Busy
+        |> Observable.map not
+        |> Observable.distinctUntilChanged
+        |> Observable.takeUntilOther root.DetachedFromVisualTree
+
+      let joinStyle =
+        if guild.IsJoined then
+          Theme.GhostButton
+        else
+          Theme.AccentButton
+
+      let joinButton =
+        Button()
+          .Name($"GuildJoin_{guild.Handle}")
+          .Classes(Theme.name joinStyle)
+          .Padding(10.0, 4.0)
+          .FontSize(12.0)
+          .IsEnabled(enabled)
+          .Content(if guild.IsJoined then "Leave" else "Join")
+          .OnClickHandler(fun _ args ->
+            args.Handled <- true
+            actions.OnJoinToggle guild)
+
+      let showMute = not guild.IsJoined || guild.IsMuted
+
+      let buttons: Control array = [|
+        joinButton
+        if showMute then
+          Button()
+            .Name($"GuildMute_{guild.Handle}")
+            .Classes(Theme.name Theme.GhostButton)
+            .Padding(10.0, 4.0)
+            .FontSize(12.0)
+            .IsEnabled(enabled)
+            .Content(if guild.IsMuted then "Unmute" else "Mute")
+            .OnClickHandler(fun _ args ->
+              args.Handled <- true
+              actions.OnMuteToggle guild)
+      |]
+
+      let actionBar =
+        StackPanel()
+          .Orientation(Orientation.Horizontal)
+          .Spacing(6.0)
+          .Margin(14.0, 0.0, 14.0, 12.0)
+          .Children(buttons)
+
+      StackPanel().Children(card, actionBar)
+
+  root.Child(body)

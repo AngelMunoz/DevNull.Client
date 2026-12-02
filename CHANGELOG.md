@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Website:** Guild boards now offer Join/Leave, Mute/Unmute (revealed while not joined or muted), a Report guild action with a 500-character bounded dialog and confirmation, a clickable member count opening a virtualized members dialog that lists the moderator first with follow/follow-back buttons and Load more paging, and moderator Pin/Unpin board actions on top-level commits that update the pinned slot at once.
 - **Website:** Joined guilds now appear under Your guilds in the sidebar with missed-commit badges (capped at `99+`), opening a joined guild board marks it read and places an unseen divider above the first commit from your previous visit, and commits surfaced from a joined guild on Following display a "because you joined" attribution beside the guild badge.
 - **Windows:** Native ARM64 builds now ship alongside x64 releases, and Scoop installs the matching native build automatically on ARM64 devices.
 

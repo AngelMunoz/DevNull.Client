@@ -26,6 +26,7 @@ open DevNull.Client.UI.Tests.WorkbenchHostViewTests
 open DevNull.Client.UI.Tests.WorkbenchSettingsTests
 open DevNull.Client.UI.Tests.PostAsTests
 open DevNull.Client.UI.Tests.GuildJoinedTests
+open DevNull.Client.UI.Tests.GuildMembershipTests
 
 [<EntryPoint>]
 let main argv =
@@ -57,6 +58,7 @@ let main argv =
       App.notificationDayTests
       PostAsTests.tests
       GuildJoinedTests.tests
+      GuildMembershipTests.tests
       // Focus and key routing are process-global too; the suite runs
       // alone like the memory budgets.
       testSequenced Shortcuts.tests

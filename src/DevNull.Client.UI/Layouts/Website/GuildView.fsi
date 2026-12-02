@@ -13,23 +13,28 @@ open DevNull.Client.Stores
 open DevNull.Client.UiClock
 open DevNull.Client.UserSettingsStore
 
-/// How a guild board reads the sidebar's read watermark on entry and
-/// clears the guild's missed-commits count locally once marked read.
+/// How a guild board reads the sidebar's read watermark on entry,
+/// clears the guild's missed-commits count locally once marked read,
+/// and refreshes the sidebar's joined-guilds list after join, leave,
+/// mute, or unmute.
 [<Struct>]
 type JoinedGuildHooks = {
   ReadFrom: string -> DateTimeOffset option
   ClearMissed: string -> unit
+  Refresh: unit -> unit
 }
 
 /// One guild's board, the site's own guild page: the identity header
-/// (icon, name, the `#handle · Public guild · members` line, the
-/// description, the posting hint), the composer aimed at the guild
-/// while it is not paused, and the bulletin board beneath — the pinned
-/// commit leading with its marker, the root commits newest first in a
-/// virtualized feed, and the load-more footer while the board holds
-/// another numbered page. The 404 of a flag-off server or an unknown
-/// handle stands as one line; any other failure offers its retry. The
-/// cards' guild chips open boards in the app.
+/// (icon, name, Join/Leave, Mute/Unmute, Report guild when the viewer
+/// does not moderate, clickable member count opening the virtualized
+/// Members dialog, description, posting hint), the composer aimed at
+/// the guild while it is not paused, and the bulletin board beneath —
+/// the pinned commit leading with its marker, moderator Pin/Unpin
+/// actions on top-level commits when `CanModerate` is true, the root
+/// commits newest first in a virtualized feed, and the load-more footer
+/// while the board holds another numbered page. The 404 of a flag-off
+/// server or an unknown handle stands as one line; any other failure
+/// offers its retry. The cards' guild chips open boards in the app.
 type Props<'env
   when 'env :> IProvideClock
   and 'env :> IProvideNonceSource

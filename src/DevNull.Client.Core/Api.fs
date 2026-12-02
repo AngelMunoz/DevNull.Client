@@ -1172,6 +1172,29 @@ module Guilds =
 
   type MarkReadRequest = { KeyFile: string; Handle: string }
 
+  type HandleRequest = { KeyFile: string; Handle: string }
+
+  type ReportRequest = {
+    KeyFile: string
+    Handle: string
+    Details: GuildReportDetails
+  }
+
+  type MembersRequest = {
+    KeyFile: string
+    Handle: string
+    Page: int
+  }
+
+  type PinCommitRequest = {
+    KeyFile: string
+    Handle: string
+    CommitId: string
+  }
+
+  let path(handle: string, suffix: string) =
+    "/api/v1/guilds/" + Uri.EscapeDataString handle + suffix
+
   let list(env, request: ListRequest) =
     let target =
       Internal.withQuery(
@@ -1198,7 +1221,7 @@ module Guilds =
   let show(env, request: ShowRequest) =
     let target =
       Internal.withQuery(
-        "/api/v1/guilds/" + Uri.EscapeDataString request.Handle,
+        path(request.Handle, ""),
         List.singleton("page", string request.Page)
       )
 
@@ -1233,13 +1256,147 @@ module Guilds =
       {
         KeyFile = request.KeyFile
         Method = "PUT"
-        Target =
-          "/api/v1/guilds/" + Uri.EscapeDataString request.Handle + "/read"
+        Target = path(request.Handle, "/read")
         Body = ""
         Headers = []
         Decode = Internal.decodeUnit
       }
     )
+
+  let join(env, request: HandleRequest) =
+    Internal.sendSigned(
+      env,
+      {
+        KeyFile = request.KeyFile
+        Method = "POST"
+        Target = path(request.Handle, "/membership")
+        Body = ""
+        Headers = []
+        Decode = Internal.decodeUnit
+      }
+    )
+
+  let leave(env, request: HandleRequest) =
+    Internal.sendSigned(
+      env,
+      {
+        KeyFile = request.KeyFile
+        Method = "DELETE"
+        Target = path(request.Handle, "/membership")
+        Body = ""
+        Headers = []
+        Decode = Internal.decodeUnit
+      }
+    )
+
+  let mute(env, request: HandleRequest) =
+    Internal.sendSigned(
+      env,
+      {
+        KeyFile = request.KeyFile
+        Method = "POST"
+        Target = path(request.Handle, "/mute")
+        Body = ""
+        Headers = []
+        Decode = Internal.decodeUnit
+      }
+    )
+
+  let unmute(env, request: HandleRequest) =
+    Internal.sendSigned(
+      env,
+      {
+        KeyFile = request.KeyFile
+        Method = "DELETE"
+        Target = path(request.Handle, "/mute")
+        Body = ""
+        Headers = []
+        Decode = Internal.decodeUnit
+      }
+    )
+
+  let report(env, request: ReportRequest) =
+    let body =
+      Json.object(
+        List.singleton(
+          "details",
+          Encode.string(GuildReportDetails.value request.Details)
+        )
+      )
+      |> _.ToJsonString()
+
+    Internal.sendSigned(
+      env,
+      {
+        KeyFile = request.KeyFile
+        Method = "POST"
+        Target = path(request.Handle, "/reports")
+        Body = body
+        Headers = []
+        Decode = Internal.decodeUnit
+      }
+    )
+
+  let members(env, request: MembersRequest) =
+    let target =
+      Internal.withQuery(
+        path(request.Handle, "/members"),
+        List.singleton("page", string request.Page)
+      )
+
+    Internal.sendSigned(
+      env,
+      {
+        KeyFile = request.KeyFile
+        Method = "GET"
+        Target = target
+        Body = ""
+        Headers = []
+        Decode = ApiTypes.Guilds.decodeMembers
+      }
+    )
+
+  let pinCommit(env, request: PinCommitRequest) = asyncResult {
+    let! commitId = CommitIds.parse request.CommitId
+
+    return!
+      Internal.sendSigned(
+        env,
+        {
+          KeyFile = request.KeyFile
+          Method = "PUT"
+          Target =
+            path(
+              request.Handle,
+              "/commits/" + CommitIds.value commitId + "/pin"
+            )
+          Body = ""
+          Headers = []
+          Decode = Internal.decodeUnit
+        }
+      )
+  }
+
+  let unpinCommit(env, request: PinCommitRequest) = asyncResult {
+    let! commitId = CommitIds.parse request.CommitId
+
+    return!
+      Internal.sendSigned(
+        env,
+        {
+          KeyFile = request.KeyFile
+          Method = "DELETE"
+          Target =
+            path(
+              request.Handle,
+              "/commits/" + CommitIds.value commitId + "/pin"
+            )
+          Body = ""
+          Headers = []
+          Decode = Internal.decodeUnit
+        }
+      )
+  }
 
 module Commits =
 

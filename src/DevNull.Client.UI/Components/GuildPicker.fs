@@ -80,6 +80,7 @@ module Parts =
             Guild = guild
             Cache = props.Images
             OnOpen = props.OnPick
+            Actions = ValueNone
           }
       Footer = ValueNone
       HasMore = standing :> IObservable<bool>

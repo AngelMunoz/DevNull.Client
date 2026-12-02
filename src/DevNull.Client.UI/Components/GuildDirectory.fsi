@@ -15,10 +15,10 @@ open DevNull.Client.Stores
 /// cards in a two-column grid. The wire caps a page at twenty-four
 /// cards, so one page is all the grid ever holds. The page reads its
 /// first page when it mounts; the Search button and the pager's
-/// chevrons ask the other pages; the 404 the flag-off server answers
-/// stands as one line where the surface would. The open of one card is
-/// the host's; the surface never routes. Join and Create a guild stay
-/// web-only: the signed API offers no write for either.
+/// chevrons ask the other pages; each card wires Join/Leave and
+/// Mute/Unmute; the 404 the flag-off server answers stands as one line
+/// where the surface would. The open of one card is the host's; the
+/// surface never routes.
 type Props<'env
   when 'env :> IProvideClock
   and 'env :> IProvideNonceSource
@@ -29,6 +29,7 @@ type Props<'env
   Env: 'env
   SignedIn: SignedInSession
   OnOpen: Guild -> unit
+  OnChanged: (unit -> unit) voption
   Title: string
 }
 

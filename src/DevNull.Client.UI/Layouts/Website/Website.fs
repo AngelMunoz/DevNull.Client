@@ -1029,12 +1029,42 @@ let mount(props: Props<'env>) : Mount =
         else
           emitOnUi(env.Dispatcher, joinedGuilds, updated)
 
+  let fetchJoined(entry: SignedInSession) =
+    let userId = entry.Session.User.Id
+
+    asyncEx {
+      match! Guilds.joined(env, { KeyFile = entry.KeyFile }) with
+      | _ when joinedCts.IsCancellationRequested -> ()
+      | Ok list ->
+        env.Dispatcher.Post(
+          (fun () ->
+            if
+              not joinedCts.IsCancellationRequested
+              && userKey session.Current = userId
+            then
+              joinedGuilds.OnNext list),
+          DispatcherPriority.Default
+        )
+      | Error error ->
+        log.LogDebug(
+          "Joined guilds did not load: {Error}",
+          bounded 300 (describe error)
+        )
+    }
+    |> fun work -> Async.Start(work, joinedCts.Token)
+
+  let refreshJoined() =
+    match session.Current with
+    | SignedIn entry -> fetchJoined entry
+    | SignedOut -> ()
+
   let routes =
     Routes.build(
       env,
       {
         ReadFrom = readFromOf
         ClearMissed = clearMissed
+        Refresh = refreshJoined
       }
     )
 
@@ -1359,30 +1389,6 @@ let mount(props: Props<'env>) : Mount =
     |> Observable.map activeGuildOf
     |> Observable.distinctUntilChanged
     |> Slices.share
-
-  let fetchJoined(entry: SignedInSession) =
-    let userId = entry.Session.User.Id
-
-    asyncEx {
-      match! Guilds.joined(env, { KeyFile = entry.KeyFile }) with
-      | _ when joinedCts.IsCancellationRequested -> ()
-      | Ok list ->
-        env.Dispatcher.Post(
-          (fun () ->
-            if
-              not joinedCts.IsCancellationRequested
-              && userKey session.Current = userId
-            then
-              joinedGuilds.OnNext list),
-          DispatcherPriority.Default
-        )
-      | Error error ->
-        log.LogDebug(
-          "Joined guilds did not load: {Error}",
-          bounded 300 (describe error)
-        )
-    }
-    |> fun work -> Async.Start(work, joinedCts.Token)
 
   sessionStates
   |> Observable.distinctUntilChangedKey userKey

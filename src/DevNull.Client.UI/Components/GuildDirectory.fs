@@ -9,8 +9,10 @@ open Avalonia.Layout
 open Avalonia.Media
 open NXUI.Extensions
 open FSharp.Control.Reactive
+open IcedTasks
 open MVUish.Avalonia
 open DevNull.Client
+open DevNull.Client.Components
 open DevNull.Client.Components.GuildRow
 open DevNull.Client.Core.Api
 open DevNull.Client.Core.ApiTypes
@@ -18,6 +20,7 @@ open DevNull.Client.Core.Capabilities
 open DevNull.Client.Core.Http
 open DevNull.Client.Env
 open DevNull.Client.Errors
+open DevNull.Client.GuildBoard
 open DevNull.Client.ImageCache
 open DevNull.Client.Icons
 open DevNull.Client.Programs
@@ -34,6 +37,7 @@ type Props<'env
   Env: 'env
   SignedIn: SignedInSession
   OnOpen: Guild -> unit
+  OnChanged: (unit -> unit) voption
   Title: string
 }
 
@@ -62,6 +66,8 @@ module State =
     LastPage: int
     // The 404 the flag-off server answers.
     Refused: bool
+    // Handles with a membership or mute toggle currently in flight.
+    Busy: Set<string>
   }
 
   type Msg =
@@ -70,9 +76,13 @@ module State =
     | PrevPage
     | NextPage
     | Arrived of ask: Ask * Result<GuildsPage, AppError>
+    | JoinToggled of Guild
+    | JoinDone of handle: string * joining: bool * Result<unit, AppError>
+    | MuteToggled of Guild
+    | MuteDone of handle: string * muting: bool * Result<unit, AppError>
     | Opened of Guild
 
-  let read(env: 'env, signedIn: SignedInSession, ask: Ask) = async {
+  let read(env: 'env, signedIn: SignedInSession, ask: Ask) = asyncEx {
     let! outcome =
       Guilds.list(
         env,
@@ -84,6 +94,40 @@ module State =
       )
 
     return ask, outcome
+  }
+
+  let toggleJoin(env: 'env, signedIn: SignedInSession, guild: Guild) = asyncEx {
+    let joining = not guild.IsJoined
+
+    let request: Guilds.HandleRequest = {
+      KeyFile = signedIn.KeyFile
+      Handle = guild.Handle
+    }
+
+    let! outcome =
+      if joining then
+        Guilds.join(env, request)
+      else
+        Guilds.leave(env, request)
+
+    return guild.Handle, joining, outcome
+  }
+
+  let toggleMute(env: 'env, signedIn: SignedInSession, guild: Guild) = asyncEx {
+    let muting = not guild.IsMuted
+
+    let request: Guilds.HandleRequest = {
+      KeyFile = signedIn.KeyFile
+      Handle = guild.Handle
+    }
+
+    let! outcome =
+      if muting then
+        Guilds.mute(env, request)
+      else
+        Guilds.unmute(env, request)
+
+    return guild.Handle, muting, outcome
   }
 
   // One ask: the first fires its read, the rest wait behind it as the
@@ -111,9 +155,17 @@ module State =
         Total = 0
         LastPage = 1
         Refused = false
+        Busy = Set.empty
       },
       { Query = None; Page = 1 }
     )
+
+  let updateGuild
+    (rows: Guild list, handle: string, transform: Guild -> Guild)
+    : Guild list =
+    rows
+    |> List.map(fun guild ->
+      if guild.Handle = handle then transform guild else guild)
 
   let update (props: Props<'env>) msg (model: Model) : Model * Cmd<Msg> =
     match msg with
@@ -170,6 +222,78 @@ module State =
         | ValueNone -> resting, Cmd.none
       else
         model, Cmd.none
+    | JoinToggled guild ->
+      if model.Busy.Contains guild.Handle then
+        model, Cmd.none
+      else
+        {
+          model with
+              Busy = model.Busy.Add guild.Handle
+        },
+        Cmd.OfAsync.perform
+          toggleJoin
+          (props.Env, props.SignedIn, guild)
+          JoinDone
+    | JoinDone(handle, joining, outcome) ->
+      let nextBusy = model.Busy.Remove handle
+
+      match outcome with
+      | Ok() ->
+        let rows =
+          updateGuild(
+            model.Rows,
+            handle,
+            fun guild -> GuildBoard.applyJoined(guild, joining)
+          )
+
+        let notify =
+          props.OnChanged
+          |> ValueOption.map Cmd.ofAction
+          |> ValueOption.defaultValue Cmd.none
+
+        {
+          model with
+              Rows = rows
+              Busy = nextBusy
+        },
+        notify
+      | Error _ -> { model with Busy = nextBusy }, Cmd.none
+    | MuteToggled guild ->
+      if model.Busy.Contains guild.Handle then
+        model, Cmd.none
+      else
+        {
+          model with
+              Busy = model.Busy.Add guild.Handle
+        },
+        Cmd.OfAsync.perform
+          toggleMute
+          (props.Env, props.SignedIn, guild)
+          MuteDone
+    | MuteDone(handle, muting, outcome) ->
+      let nextBusy = model.Busy.Remove handle
+
+      match outcome with
+      | Ok() ->
+        let rows =
+          updateGuild(
+            model.Rows,
+            handle,
+            fun guild -> { guild with IsMuted = muting }
+          )
+
+        let notify =
+          props.OnChanged
+          |> ValueOption.map Cmd.ofAction
+          |> ValueOption.defaultValue Cmd.none
+
+        {
+          model with
+              Rows = rows
+              Busy = nextBusy
+        },
+        notify
+      | Error _ -> { model with Busy = nextBusy }, Cmd.none
     | Opened guild -> model, Cmd.ofAction(fun () -> props.OnOpen guild)
 
 let view
@@ -339,24 +463,36 @@ let view
 
   // The card grid: two columns, one numbered page of cards — the wire
   // caps a page at twenty-four, so the grid never holds more.
-  let grid = UniformGrid().Columns(2)
+  let cardsGrid(current: State.Model) : Control =
+    let grid = UniformGrid().Columns(2)
 
-  model
-  |> Observable.map _.Rows
-  |> Observable.distinctUntilChanged
-  |> Observable.subscribe(fun rows ->
-    grid.Children.Clear()
-
-    rows
+    current.Rows
     |> List.iter(fun guild ->
+      let busy =
+        model
+        |> Observable.map(fun state -> state.Busy.Contains guild.Handle)
+        |> Observable.distinctUntilChanged
+
       grid.Children.Add(
         GuildRow.view {
           Guild = guild
           Cache = props.Env.ImageCache
           OnOpen = fun picked -> dispatch(State.Opened picked)
+          Actions =
+            ValueSome {
+              OnJoinToggle = fun target -> dispatch(State.JoinToggled target)
+              OnMuteToggle = fun target -> dispatch(State.MuteToggled target)
+              Busy = busy
+            }
         }
-      )))
-  |> ignore
+      ))
+
+    grid
+
+  let gridHost =
+    ContentControl()
+      .Margin(16.0, 0.0, 6.0, 16.0)
+      .Content(PageChrome.rebuildOn(model, _.Rows, cardsGrid) |> _.ToBinding())
 
   ScrollViewer()
     .Content(
@@ -368,7 +504,7 @@ let view
           pager.IsVisible(offered),
           refusal,
           empty,
-          grid.Margin(16.0, 0.0, 6.0, 16.0)
+          gridHost
         )
     )
 

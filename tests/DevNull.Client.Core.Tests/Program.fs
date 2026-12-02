@@ -30,6 +30,8 @@ let main args =
       Tests.Api.listApiTests
       Tests.Api.actionApiTests
       Tests.Api.guildApiTests
+      Tests.GuildForm.domainTests
+      Tests.GuildForm.apiTests
       Tests.RemotesApi.tests
       Tests.Scheduled.momentTests
       Tests.Scheduled.apiTests

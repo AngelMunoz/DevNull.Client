@@ -5,6 +5,7 @@ open FSharp.UMX
 open DevNull.Client.Core.ApiTypes
 open DevNull.Client.Core.Capabilities
 open DevNull.Client.Core.Completion
+open DevNull.Client.Core.GuildForm
 open DevNull.Client.Core.Http
 open DevNull.Client.Core.Types
 
@@ -778,6 +779,51 @@ module Guilds =
     Handle: string
     CommitId: string
   }
+
+  /// One guild to create, or one paused guild to claim: the parsed
+  /// form, whose icon — when staged — rides the multipart.
+  type CreateRequest = {
+    KeyFile: string
+    Guild: GuildForm.NewGuild
+  }
+
+  /// One guild to edit: the parsed form for the handle it names.
+  type UpdateRequest = {
+    KeyFile: string
+    Handle: string
+    Guild: GuildForm.EditGuild
+  }
+
+  /// Creates one guild, or claims one paused guild. An icon rides the
+  /// images-namespace multipart with the JSON in its payload part; the
+  /// body rides plain signed JSON without one. A 200 or a 201 answers
+  /// the published guild, a 202 the server's review message.
+  val create:
+    env: 'env * request: CreateRequest -> Async<Result<GuildOutcome, 'e>>
+      when 'env :> IProvideClock
+      and 'env :> IProvideNonceSource
+      and 'env :> IProvideSigner
+      and 'env :> IProvideHttp
+      and NonceError<'e>
+      and SigningError<'e>
+      and TransportError<'e>
+      and Rejected<'e>
+      and DecodeError<'e>
+
+  /// Edits one guild. The handle is not editable; the body always
+  /// carries the removal flag, and a staged icon rides the multipart.
+  /// A 200 answers the published guild, a 202 the review message.
+  val update:
+    env: 'env * request: UpdateRequest -> Async<Result<GuildOutcome, 'e>>
+      when 'env :> IProvideClock
+      and 'env :> IProvideNonceSource
+      and 'env :> IProvideSigner
+      and 'env :> IProvideHttp
+      and NonceError<'e>
+      and SigningError<'e>
+      and TransportError<'e>
+      and Rejected<'e>
+      and DecodeError<'e>
 
   /// Reads one page of the guild directory, twenty-four a page,
   /// ordered by member count. The server answers 404 while the feature

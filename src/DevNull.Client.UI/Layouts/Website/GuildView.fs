@@ -17,7 +17,9 @@ open DevNull.Client.Components
 open DevNull.Client.Components.AsyncImage
 open DevNull.Client.Components.CommitCard
 open DevNull.Client.Components.Composer
+open DevNull.Client.Components.DialogChrome
 open DevNull.Client.Components.Feed
+open DevNull.Client.Components.GuildFormDialog
 open DevNull.Client.Core.Api
 open DevNull.Client.Core.ApiTypes
 open DevNull.Client.Core.Capabilities
@@ -68,6 +70,10 @@ type Props<'env
 
 module State =
 
+  // The form the page holds open, whole: the claim of this paused
+  // guild by its handle, or the edit of it by its moderator.
+  type FormOpen = GuildFormDialog.FormMode
+
   type ReportState = {
     Open: bool
     Text: string
@@ -99,6 +105,8 @@ module State =
     ActionError: string option
     Report: ReportState
     Members: MembersState
+    Form: FormOpen voption
+    Notice: string option
   }
 
   type Msg =
@@ -126,6 +134,10 @@ module State =
       Result<unit, AppError>
     | BoardPinToggled of commit: Commit * pinning: bool
     | BoardPinDone of commit: Commit * pinning: bool * Result<unit, AppError>
+    | FormOpened of mode: FormOpen
+    | FormClosed
+    | FormSaved
+    | FormPending of message: string
     | ClockTicked of moment: DateTimeOffset
 
   let emptyReport = {
@@ -276,6 +288,8 @@ module State =
       ActionError = None
       Report = emptyReport
       Members = emptyMembers
+      Form = ValueNone
+      Notice = None
     },
     Cmd.OfAsync.perform showPage (props, 1) (fun outcome ->
       BoardArrived(1, outcome))
@@ -675,6 +689,28 @@ module State =
             ActionError = Some(describe error)
       },
       Cmd.none
+    | FormOpened mode ->
+      {
+        model with
+            Form = ValueSome mode
+            Notice = None
+      },
+      Cmd.none
+    | FormClosed -> { model with Form = ValueNone }, Cmd.none
+    | FormSaved ->
+      {
+        model with
+            Form = ValueNone
+            Notice = None
+      },
+      Cmd.batch [ Cmd.ofMsg BoardLoad; Cmd.ofAction props.JoinedGuilds.Refresh ]
+    | FormPending message ->
+      {
+        model with
+            Form = ValueNone
+            Notice = Some message
+      },
+      Cmd.none
     | ClockTicked moment -> { model with Now = moment }, Cmd.none
 
   let update(props: Props<'env>) = updateCore(loggerOf props, props)
@@ -771,6 +807,21 @@ module Parts =
             .IsEnabled(not current.MuteBusy)
             .Content(if guild.IsMuted then "Unmute" else "Mute")
             .OnClickHandler(fun _ _ -> dispatch State.MuteToggled)
+        if guild.IsPaused && not current.Board.CanModerate then
+          Button()
+            .Name("GuildClaimButton")
+            .Classes(Theme.name Theme.GhostButton)
+            .Padding(10.0, 6.0)
+            .Content("Claim guild")
+            .OnClickHandler(fun _ _ ->
+              dispatch(State.FormOpened(Claim guild.Handle)))
+        if current.Board.CanModerate then
+          Button()
+            .Name("GuildEditButton")
+            .Classes(Theme.name Theme.GhostButton)
+            .Padding(10.0, 6.0)
+            .Content("Edit guild")
+            .OnClickHandler(fun _ _ -> dispatch(State.FormOpened(Edit guild)))
         if not current.Board.CanModerate then
           Button()
             .Name("GuildReportButton")
@@ -860,6 +911,18 @@ module Parts =
         | None -> ()
       |]
 
+      let formNotice: Control array = [|
+        match current.Notice with
+        | Some message ->
+          TextBlock()
+            .Name("GuildFormNotice")
+            .Classes(Theme.name Theme.FgWarning)
+            .FontSize(12.0)
+            .TextWrapping(TextWrapping.Wrap)
+            .Text(message)
+        | None -> ()
+      |]
+
       let hint =
         TextBlock()
           .Classes(Theme.name Theme.Muted)
@@ -881,6 +944,7 @@ module Parts =
             description
             [| hint :> Control |]
             actionError
+            formNotice
           ])
         )
 
@@ -1382,7 +1446,8 @@ let view
             current.Board.CanModerate,
             current.MembershipBusy,
             current.MuteBusy,
-            current.ActionError),
+            current.ActionError,
+            current.Notice),
           fun current -> Parts.headerOf(props.Env.ImageCache, current, dispatch)
         )
         |> _.ToBinding()
@@ -1721,7 +1786,25 @@ let view
       Place = DialogChrome.Center
     }
 
-  Grid().Children(feed, reportLayer, membersLayer)
+  let formLayer =
+    DialogChrome.layerOf {
+      Choice = model |> Observable.map _.Form
+      Content =
+        fun mode ->
+          GuildFormDialog.Page {
+            Env = props.Env
+            Session = props.Session
+            Mode = mode
+            OnSaved = fun _ -> dispatch State.FormSaved
+            OnPending = fun message -> dispatch(State.FormPending message)
+            Close = fun () -> dispatch State.FormClosed
+          }
+      Scrim = true
+      OnScrimClick = ValueSome(fun () -> dispatch State.FormClosed)
+      Place = DialogChrome.Center
+    }
+
+  Grid().Children(feed, reportLayer, membersLayer, formLayer)
 
 type Page<'env
   when 'env :> IProvideClock

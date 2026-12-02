@@ -38,6 +38,7 @@ type Props<'env
   SignedIn: SignedInSession
   OnOpen: Guild -> unit
   OnChanged: (unit -> unit) voption
+  OnCreate: unit -> unit
   Title: string
 }
 
@@ -81,6 +82,7 @@ module State =
     | MuteToggled of Guild
     | MuteDone of handle: string * muting: bool * Result<unit, AppError>
     | Opened of Guild
+    | CreateRequested
 
   let read(env: 'env, signedIn: SignedInSession, ask: Ask) = asyncEx {
     let! outcome =
@@ -295,6 +297,7 @@ module State =
         notify
       | Error _ -> { model with Busy = nextBusy }, Cmd.none
     | Opened guild -> model, Cmd.ofAction(fun () -> props.OnOpen guild)
+    | CreateRequested -> model, Cmd.ofAction props.OnCreate
 
 let view
   (props: Props<'env>)
@@ -313,8 +316,23 @@ let view
   let title =
     TextBlock()
       .Classes(Theme.name Theme.Title)
-      .Margin(16.0, 16.0, 16.0, 0.0)
+      .VerticalAlignment(VerticalAlignment.Center)
       .Text(props.Title)
+
+  let create =
+    Button()
+      .Name("GuildCreate")
+      .Classes(Theme.name Theme.GhostButton)
+      .Padding(10.0, 6.0)
+      .VerticalAlignment(VerticalAlignment.Center)
+      .Content("Create a guild")
+      .OnClickHandler(fun _ _ -> dispatch State.CreateRequested)
+
+  let headerBar =
+    DockPanel()
+      .Margin(16.0, 16.0, 16.0, 0.0)
+      .LastChildFill(true)
+      .Children(create.DockRight(), title)
 
   let subtitle =
     TextBlock()
@@ -498,7 +516,7 @@ let view
     .Content(
       StackPanel()
         .Children(
-          title,
+          headerBar,
           subtitle,
           search.IsVisible(offered),
           pager.IsVisible(offered),

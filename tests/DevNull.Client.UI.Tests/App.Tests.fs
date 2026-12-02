@@ -340,6 +340,81 @@ let clickNamed(window: Window, name: string) : Async<unit> =
       | :? Button as button -> click button
       | _ -> ()))
 
+/// The text the named text box holds, read on the UI thread.
+let boxTextNamed(window: Window, name: string) : string option =
+  controlByName(window, name)
+  |> Option.bind(function
+    | :? TextBox as box -> Option.ofObj box.Text
+    | _ -> None)
+
+/// Types into one named text box, on the UI thread.
+let typeInto(window: Window, name: string, text: string) : Async<unit> =
+  onUiAsync(fun () ->
+    controlByName(window, name)
+    |> Option.iter(function
+      | :? TextBox as box -> box.Text <- text
+      | _ -> ()))
+
+/// Flips the named check box on the UI thread, the state a click on it
+/// ends in.
+let toggleNamed(window: Window, name: string) : Async<unit> =
+  onUiAsync(fun () ->
+    controlByName(window, name)
+    |> Option.iter(function
+      | :? CheckBox as box ->
+        box.IsChecked <- not(box.IsChecked.GetValueOrDefault())
+      | _ -> ()))
+
+/// The state the named check box holds, read on the UI thread.
+let checkedNamed(window: Window, name: string) : bool option =
+  controlByName(window, name)
+  |> Option.bind(function
+    | :? CheckBox as box -> Option.ofNullable box.IsChecked
+    | _ -> None)
+
+/// Opens the emoji picker from one named trigger and picks its armed
+/// cell through the search field's Enter key, the way the keyboard
+/// picks.
+let pickFirstEmojiFrom(window: Window, trigger: string) : Async<unit> = async {
+  do! clickNamed(window, trigger)
+
+  let! panelShown =
+    waitForAsync(
+      8000,
+      (fun () -> controlByName(window, "EmojiSearch")),
+      Option.isSome
+    )
+
+  Expect.isTrue panelShown "the emoji panel never opened"
+
+  do!
+    onUiAsync(fun () ->
+      controlByName(window, "EmojiSearch")
+      |> Option.iter(function
+        | :? TextBox as box ->
+          box.RaiseEvent(
+            KeyEventArgs(
+              RoutedEvent = InputElement.KeyDownEvent,
+              Key = Key.Enter
+            )
+          )
+        | _ -> ()))
+
+  let! closed =
+    waitForAsync(
+      8000,
+      (fun () -> controlByName(window, "EmojiPanel")),
+      (fun control ->
+        control
+        |> Option.map(function
+          | :? Popup as popup -> not popup.IsOpen
+          | _ -> true)
+        |> Option.defaultValue true)
+    )
+
+  Expect.isTrue closed "the emoji panel never closed after the pick"
+}
+
 /// Reveals the card's reply composer through its named trigger.
 let revealReply(window: Window) : Async<unit> = async {
   let! revealed =

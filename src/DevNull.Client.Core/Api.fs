@@ -3,11 +3,13 @@ module DevNull.Client.Core.Api
 open System
 open System.Globalization
 open System.Text
+open System.Text.Json.Nodes
 open FSharp.UMX
 open JDeck
 open DevNull.Client.Core.ApiTypes
 open DevNull.Client.Core.Capabilities
 open DevNull.Client.Core.Completion
+open DevNull.Client.Core.GuildForm
 open DevNull.Client.Core.Http
 open DevNull.Client.Core.Pkce
 open DevNull.Client.Core.Types
@@ -1397,6 +1399,172 @@ module Guilds =
         }
       )
   }
+
+  type CreateRequest = { KeyFile: string; Guild: NewGuild }
+
+  type UpdateRequest = {
+    KeyFile: string
+    Handle: string
+    Guild: EditGuild
+  }
+
+  // The identity fields every create and edit body carries; the
+  // claim's handle rides a create only, and the removal flag an edit
+  // only.
+  let identityFields
+    (name: GuildName, description: GuildDescription, emoji: GuildEmoji)
+    : (string * JsonNode) list = [
+    "name", Encode.string(GuildNames.value name)
+    "description", Encode.string(GuildDescriptions.value description)
+    "emoji", Encode.string(GuildEmojis.value emoji)
+  ]
+
+  let createBody(guild: NewGuild) =
+    let claimed =
+      match guild.Handle with
+      | Some handle -> [ "handle", Encode.string(GuildHandles.value handle) ]
+      | None -> []
+
+    Json.object(
+      claimed @ identityFields(guild.Name, guild.Description, guild.Emoji)
+    )
+    |> _.ToJsonString()
+
+  let editBody(guild: EditGuild) =
+    Json.object(
+      identityFields(guild.Name, guild.Description, guild.Emoji)
+      @ [ "remove_icon", Encode.boolean guild.RemoveIcon ]
+    )
+    |> _.ToJsonString()
+
+  // One answer read by its status code, the refusal envelope riding the
+  // ordinary rejected path, so a 422 carries the server's own message.
+  let sendOutcome<'env, 'e
+    when 'env :> IProvideHttp
+    and TransportError<'e>
+    and Rejected<'e>
+    and DecodeError<'e>>
+    (env: 'env, signed: HttpRequest)
+    : Async<Result<GuildOutcome, 'e>> = asyncEx {
+    match! env.Http.Send signed with
+    | Error failure -> return Error('e.TransportFailed failure.Message)
+    | Ok response when isSuccess response.Status ->
+      return
+        GuildOutcomes.decode(response.Status, response.Body)
+        |> Result.mapError(fun failure -> 'e.DecodeFailed failure)
+    | Ok response ->
+      let fallback: Failure = {
+        Message = response.Body.Trim()
+        Code = None
+      }
+
+      let failure =
+        ApiTypes.Failure.decode response.Body |> Result.defaultValue fallback
+
+      return Error('e.Refused(response.Status, failure.Code, failure.Message))
+  }
+
+  let sendForm<'env, 'e
+    when 'env :> IProvideClock
+    and 'env :> IProvideNonceSource
+    and 'env :> IProvideSigner
+    and 'env :> IProvideHttp
+    and NonceError<'e>
+    and SigningError<'e>
+    and TransportError<'e>
+    and Rejected<'e>
+    and DecodeError<'e>>
+    (env: 'env, requested: Async<Result<HttpRequest, 'e>>)
+    : Async<Result<GuildOutcome, 'e>> = asyncEx {
+    match! requested with
+    | Error error -> return Error error
+    | Ok signed -> return! sendOutcome(env, signed)
+  }
+
+  let create<'env, 'e
+    when 'env :> IProvideClock
+    and 'env :> IProvideNonceSource
+    and 'env :> IProvideSigner
+    and 'env :> IProvideHttp
+    and NonceError<'e>
+    and SigningError<'e>
+    and TransportError<'e>
+    and Rejected<'e>
+    and DecodeError<'e>>
+    (env: 'env, request: CreateRequest)
+    : Async<Result<GuildOutcome, 'e>> =
+    let body = createBody request.Guild
+
+    let requested =
+      match request.Guild.Icon with
+      | Some icon ->
+        Signing.signedFilesRequest(
+          env,
+          {
+            KeyFile = request.KeyFile
+            Method = "POST"
+            Target = "/api/v1/guilds"
+            Body = body
+            PayloadName = "guild.json"
+            Files = [ "images[]", icon ]
+          }
+        )
+      | None ->
+        Signing.signedRequest(
+          env,
+          {
+            KeyFile = request.KeyFile
+            Method = "POST"
+            Target = "/api/v1/guilds"
+            Body = body
+            Headers = []
+          }
+        )
+
+    sendForm(env, requested)
+
+  let update<'env, 'e
+    when 'env :> IProvideClock
+    and 'env :> IProvideNonceSource
+    and 'env :> IProvideSigner
+    and 'env :> IProvideHttp
+    and NonceError<'e>
+    and SigningError<'e>
+    and TransportError<'e>
+    and Rejected<'e>
+    and DecodeError<'e>>
+    (env: 'env, request: UpdateRequest)
+    : Async<Result<GuildOutcome, 'e>> =
+    let body = editBody request.Guild
+    let target = path(request.Handle, "")
+
+    let requested =
+      match request.Guild.Icon with
+      | Some icon ->
+        Signing.signedFilesRequest(
+          env,
+          {
+            KeyFile = request.KeyFile
+            Method = "PUT"
+            Target = target
+            Body = body
+            PayloadName = "guild.json"
+            Files = [ "images[]", icon ]
+          }
+        )
+      | None ->
+        Signing.signedRequest(
+          env,
+          {
+            KeyFile = request.KeyFile
+            Method = "PUT"
+            Target = target
+            Body = body
+            Headers = []
+          }
+        )
+
+    sendForm(env, requested)
 
 module Commits =
 

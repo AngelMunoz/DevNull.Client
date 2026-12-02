@@ -2,6 +2,7 @@ module DevNull.Client.Errors
 
 open System
 open DevNull.Client.Core.ApiTypes
+open DevNull.Client.Core.GuildForm
 open DevNull.Client.Core.Types
 open DevNull.Client.Natives
 
@@ -51,6 +52,17 @@ type AppError =
   | ScheduledInPast of moment: DateTimeOffset
   | ScheduledTooFar of moment: DateTimeOffset
   | TooManyReplyParticipants of count: int
+  | GuildNameEmpty
+  | GuildNameTooLong of length: int
+  | GuildDescriptionEmpty
+  | GuildDescriptionTooLong of length: int
+  | GuildHandleInvalid of raw: string
+  | GuildNameHandleMismatch of hashtag: string
+  | GuildEmojiUnknown of emoji: string
+  | GuildIconTooLarge of fileName: string * size: int
+  | GuildIconDimensionsTooLarge of fileName: string * width: int * height: int
+  | GuildIconUnsupported of fileName: string
+  | TooManyGuildIcons of count: int
 
   interface CommitBodyError<AppError> with
     static member BodyTooShort(raw, length) = BodyTooShort(raw, length)
@@ -146,6 +158,32 @@ type AppError =
     static member TooManyReplyParticipants count =
       TooManyReplyParticipants count
 
+  interface GuildFormError<AppError> with
+    static member GuildNameEmpty() = GuildNameEmpty
+    static member GuildNameTooLong length = GuildNameTooLong length
+
+    static member GuildDescriptionEmpty() = GuildDescriptionEmpty
+
+    static member GuildDescriptionTooLong length =
+      GuildDescriptionTooLong length
+
+    static member GuildHandleInvalid raw = GuildHandleInvalid raw
+
+    static member GuildNameHandleMismatch hashtag =
+      GuildNameHandleMismatch hashtag
+
+    static member GuildEmojiUnknown emoji = GuildEmojiUnknown emoji
+
+    static member GuildIconTooLarge(fileName, size) =
+      GuildIconTooLarge(fileName, size)
+
+    static member GuildIconDimensionsTooLarge(fileName, width, height) =
+      GuildIconDimensionsTooLarge(fileName, width, height)
+
+    static member GuildIconUnsupported fileName = GuildIconUnsupported fileName
+
+    static member TooManyGuildIcons count = TooManyGuildIcons count
+
 /// Caps server-provided text for the log: a refusal carries the
 /// server's body, and the log needs the reason, not the whole payload.
 let bounded (limit: int) (text: string) : string =
@@ -232,6 +270,22 @@ let describe error =
   | ScheduledTooFar _ -> "The scheduled moment allows at most 30 days ahead."
   | TooManyReplyParticipants _ ->
     "A reply may include at most 100 participants across selected recipients and explicit mentions."
+  | GuildNameEmpty -> "The display name cannot be empty."
+  | GuildNameTooLong _ -> "The name must not be greater than 60 characters."
+  | GuildDescriptionEmpty -> "The description cannot be empty."
+  | GuildDescriptionTooLong _ ->
+    "The description must not be greater than 500 characters."
+  | GuildHandleInvalid _ ->
+    "Use a display name whose hashtag starts with a letter and contains only letters, numbers and underscores."
+  | GuildNameHandleMismatch _ -> "Guild display name doesn't match hashtag"
+  | GuildEmojiUnknown emoji -> $"{emoji} is not an emoji the catalog carries."
+  | GuildIconTooLarge(fileName, size) ->
+    $"The icon is larger than 2 MB; {fileName} is {size} bytes."
+  | GuildIconDimensionsTooLarge(fileName, width, height) ->
+    $"The icon must be at most {GuildIcons.MaxPixels}×{GuildIcons.MaxPixels} pixels; {fileName} is {width}×{height}."
+  | GuildIconUnsupported fileName ->
+    $"{fileName} is not a JPEG, PNG, or WebP image."
+  | TooManyGuildIcons count -> $"A guild takes at most 1 icon, got {count}."
   | CaptureFailed NoDevice -> "No microphone was found."
   | CaptureFailed Denied -> "The microphone is not allowed to this app."
   | CaptureFailed Busy -> "The microphone is busy with another app."

@@ -22,7 +22,16 @@ type Props = {
   Place: Place
 }
 
-let layer(props: Props) : Control =
+[<Struct>]
+type ChoiceProps<'a> = {
+  Choice: IObservable<'a voption>
+  Content: 'a -> Control
+  Scrim: bool
+  OnScrimClick: (unit -> unit) voption
+  Place: Place
+}
+
+let layerOf(props: ChoiceProps<'a>) : Control =
   let host =
     ContentControl()
       .HorizontalAlignment(HorizontalAlignment.Stretch)
@@ -50,24 +59,40 @@ let layer(props: Props) : Control =
     scrim.OnPointerPressedHandler(fun _ _ -> dismiss()) |> ignore
   | ValueNone -> ()
 
-  let open' = props.Open |> Observable.distinctUntilChanged
-  let layer = Panel().IsVisible(open').Children(scrim, host)
+  let choice = props.Choice |> Observable.distinctUntilChanged
 
-  let render(isOpen: bool) =
-    if isOpen then
-      host.Content <- props.Content()
-    else
-      host.Content <- null
+  let isOpen =
+    choice
+    |> Observable.map ValueOption.isSome
+    |> Observable.distinctUntilChanged
+
+  let layer = Panel().IsVisible(isOpen).Children(scrim, host)
+
+  let render(current: 'a voption) =
+    match current with
+    | ValueSome item -> host.Content <- props.Content item
+    | ValueNone -> host.Content <- null
 
   // The layer owns the build subscription: it starts with the layer's
   // attachment and stops when the layer leaves. A re-attached layer
-  // reads the open signal again.
+  // reads the choice signal again.
   let opens = new SerialDisposable()
 
   layer.AttachedToVisualTree.Add(fun _ ->
-    opens.Disposable <- open' |> Observable.subscribe render)
+    opens.Disposable <- choice |> Observable.subscribe render)
 
   layer.DetachedFromVisualTree.Add(fun _ ->
     opens.Disposable <- Disposable.Empty)
 
   layer
+
+let layer(props: Props) : Control =
+  layerOf {
+    Choice =
+      props.Open
+      |> Observable.map(fun isOpen -> if isOpen then ValueSome() else ValueNone)
+    Content = props.Content
+    Scrim = props.Scrim
+    OnScrimClick = props.OnScrimClick
+    Place = props.Place
+  }

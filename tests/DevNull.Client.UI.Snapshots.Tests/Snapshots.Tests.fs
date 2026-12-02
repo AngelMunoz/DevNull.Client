@@ -4108,4 +4108,96 @@ let captureTests =
       do! onUiAsync(fun () -> window.Close())
     }
 
+    testAsync "g4-website-guild-create-form" {
+      let api = guildMembershipApi()
+      let! window = startShell(signedInStore(), api :> IHttp)
+
+      do!
+        onUiAsync(fun () ->
+          window.Width <- 1440.0
+          window.Height <- 900.0)
+
+      do! clickWhenShown(window, "Guilds")
+
+      let! createShown =
+        waitForAsync(
+          8000,
+          (fun () -> controlByName(window, "GuildCreate")),
+          Option.isSome
+        )
+
+      Expect.isTrue createShown "the create button never rendered"
+
+      do! clickNamed(window, "GuildCreate")
+
+      let! dialogShown = seesVisible(window, "Create a guild")
+      Expect.isTrue dialogShown "the create form never opened"
+
+      do! typeInto(window, "GuildFormName", "C# / .NET")
+
+      let! preview = seesVisible(window, "#cnet")
+      Expect.isTrue preview "the live hashtag preview never rendered"
+
+      do! typeInto(window, "GuildFormDescription", "Systems programming.")
+      do! pickFirstEmojiFrom(window, "GuildFormEmoji")
+
+      // A name whose hashtag starts with a digit: the send is armed,
+      // and the form's own rule answers before any request goes out.
+      do! typeInto(window, "GuildFormName", "2fast")
+      do! clickNamed(window, "GuildFormSubmit")
+
+      let! refused =
+        seesVisible(window, "Use a name whose hashtag starts with a letter.")
+
+      Expect.isTrue refused "the inline refusal never rendered"
+
+      do! settleAsync()
+
+      let! path = captureAsync("G4/g4-website-guild-create-form", window)
+      let bytes = IO.File.ReadAllBytes(path)
+      Expect.isTrue (bytes.Length > 1000) "the frame saved real pixels"
+
+      do! onUiAsync(fun () -> window.Close())
+    }
+
+    testAsync "g4-website-guild-edit-form" {
+      let api = guildMembershipApi()
+      let! window = startShell(signedInStore(), api :> IHttp)
+
+      do!
+        onUiAsync(fun () ->
+          window.Width <- 1440.0
+          window.Height <- 900.0)
+
+      let! rustShown = seesVisible(window, "Rustaceans")
+      Expect.isTrue rustShown "Rustaceans sidebar row never rendered"
+
+      do! clickNamed(window, "JoinedGuildRow_rust")
+
+      let! boardShown = seesVisible(window, "Bulletin board · Latest commits")
+      Expect.isTrue boardShown "the board never rendered"
+
+      do! clickNamed(window, "GuildEditButton")
+
+      let! dialogShown = seesVisible(window, "Edit guild")
+      Expect.isTrue dialogShown "the edit form never opened"
+
+      let! prefilled =
+        waitForAsync(
+          8000,
+          (fun () -> boxTextNamed(window, "GuildFormName")),
+          (fun carried -> carried = Some "Rustaceans")
+        )
+
+      Expect.isTrue prefilled "the edit form never prefilled the name"
+
+      do! settleAsync()
+
+      let! path = captureAsync("G4/g4-website-guild-edit-form", window)
+      let bytes = IO.File.ReadAllBytes(path)
+      Expect.isTrue (bytes.Length > 1000) "the frame saved real pixels"
+
+      do! onUiAsync(fun () -> window.Close())
+    }
+
   ]

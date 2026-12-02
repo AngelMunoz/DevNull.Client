@@ -1,13 +1,22 @@
 module DevNull.Client.Layout.Website.Routes
 
 open System
+open System.Reactive.Disposables
+open System.Reactive.Subjects
 open Avalonia.Controls
+open Avalonia.Layout
+open Avalonia.Media
 open Microsoft.Extensions.Logging
 open Navs
 open Navs.Avalonia
+open NXUI.Extensions
+open FSharp.Control.Reactive
 open DevNull.Client
+open DevNull.Client.AttachmentSources
 open DevNull.Client.Components
+open DevNull.Client.Components.DialogChrome
 open DevNull.Client.Components.GuildDirectory
+open DevNull.Client.Components.GuildFormDialog
 open DevNull.Client.Core.Api
 open DevNull.Client.Core.ApiTypes
 open DevNull.Client.Core.Capabilities
@@ -19,6 +28,7 @@ open DevNull.Client.RecentSearchStore
 open DevNull.Client.Remotes
 open DevNull.Client.SettingsStore
 open DevNull.Client.Stores
+open DevNull.Client.Theme
 open DevNull.Client.Timeline
 open DevNull.Client.UiClock
 open DevNull.Client.UserSettingsStore
@@ -217,36 +227,104 @@ let savedPage
       }
   )
 
-// The guild directory: every guild the signed API lists, searched and
-// paged by the surface itself. A row opens the guild's board page.
-let guildsPage
-  (
-    env:
-      #IProvideClock & #IProvideNonceSource & #IProvideSigner & #IProvideHttp & #IProvideSession & #IProvideUiClock & #IProvideImageCache & #IProvideBrowser & #IProvideLogging,
-    nav: INavigable,
-    joinedGuilds: GuildView.JoinedGuildHooks
-  ) : Control =
-  signedIn(
-    env,
-    "Sign in to browse the guilds.",
-    fun session ->
-      GuildDirectory.Page {
-        Env = env
-        SignedIn = session
-        OnOpen =
-          fun guild ->
-            go(env, nav, "/guilds/" + Uri.EscapeDataString guild.Handle)
-        OnChanged = ValueSome joinedGuilds.Refresh
-        Title = "Guilds"
-      }
-  )
-
 [<Struct>]
 type GuildRoute = {
   Nav: INavigable
   Context: RouteContext
   JoinedGuilds: GuildView.JoinedGuildHooks
 }
+
+// The guild directory: every guild the signed API lists, searched and
+// paged by the surface itself, with the create form's layer above it —
+// the host owns the dialog. A row opens the guild's board page; a
+// published create refreshes joined guilds and opens the new board,
+// and a waiting-for-review answer stands as a notice line above the
+// directory.
+let guildsPage
+  (
+    env:
+      #IProvideClock & #IProvideNonceSource & #IProvideSigner & #IProvideHttp & #IProvideSession & #IProvideDispatcher & #IProvideUiClock & #IProvideImageCache & #IProvideAttachmentSources & #IProvideBrowser & #IProvideLogging,
+    route: GuildRoute
+  ) : Control =
+  signedIn(
+    env,
+    "Sign in to browse the guilds.",
+    fun session ->
+      let openForm = new BehaviorSubject<bool>(false)
+
+      let notice = new BehaviorSubject<string voption>(ValueNone)
+
+      // The route owns both subjects: leaving the page completes them
+      // first, so the bindings they root end with the route, and then
+      // drops the subjects themselves.
+      route.Context.AddDisposable(
+        Disposable.Create(fun () ->
+          openForm.OnCompleted()
+          openForm.Dispose()
+          notice.OnCompleted()
+          notice.Dispose())
+      )
+
+      let directory =
+        GuildDirectory.Page {
+          Env = env
+          SignedIn = session
+          OnOpen =
+            fun guild ->
+              go(env, route.Nav, "/guilds/" + Uri.EscapeDataString guild.Handle)
+          OnChanged = ValueSome route.JoinedGuilds.Refresh
+          OnCreate = fun () -> openForm.OnNext true
+          Title = "Guilds"
+        }
+
+      let layer =
+        DialogChrome.layer {
+          Open = openForm
+          Content =
+            fun () ->
+              GuildFormDialog.Page {
+                Env = env
+                Session = session
+                Mode = Create
+                OnSaved =
+                  fun guild ->
+                    route.JoinedGuilds.Refresh()
+
+                    go(
+                      env,
+                      route.Nav,
+                      "/guilds/" + Uri.EscapeDataString guild.Handle
+                    )
+                OnPending = fun message -> notice.OnNext(ValueSome message)
+                Close = fun () -> openForm.OnNext false
+              }
+          Scrim = true
+          OnScrimClick = ValueSome(fun () -> openForm.OnNext false)
+          Place = DialogChrome.Center
+        }
+
+      let noticeLine =
+        TextBlock()
+          .Name("GuildsNotice")
+          .Classes(Theme.name Theme.FgWarning)
+          .Margin(16.0, 8.0, 16.0, 0.0)
+          .TextWrapping(TextWrapping.Wrap)
+          .Text(notice |> Observable.map(ValueOption.defaultValue ""))
+          .IsVisible(
+            notice
+            |> Observable.map ValueOption.isSome
+            |> Observable.distinctUntilChanged
+          )
+
+      // The notice stands over the directory, and the form's layer
+      // overlays both, the way a page's dialog layers always do: a
+      // Grid child stretches to the whole page, so the dialog centers
+      // over it.
+      let page = Grid()
+      page.RowDefinitions <- RowDefinitions("Auto,*")
+
+      Grid().Children(page.Children(noticeLine.Row(0), directory.Row(1)), layer)
+  )
 
 // One guild's board: the identity card over the board feed the signed
 // API pages, the pinned commit keeping its place.
@@ -537,7 +615,15 @@ let build
     Route.define<Control>(
       "guilds",
       "/guilds",
-      fun _ nav -> guildsPage(env, nav, joinedGuilds)
+      fun context nav ->
+        guildsPage(
+          env,
+          {
+            Nav = nav
+            Context = context
+            JoinedGuilds = joinedGuilds
+          }
+        )
     )
     |> gated
 

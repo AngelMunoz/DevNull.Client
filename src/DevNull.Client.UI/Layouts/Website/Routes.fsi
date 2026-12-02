@@ -36,7 +36,7 @@ val go:
 /// (`/log/latest` signed in, `/signin` signed out) is already in flight
 /// when this returns.
 val build:
-  env: 'env -> RouterShell
+  env: 'env * joinedGuilds: GuildView.JoinedGuildHooks -> RouterShell
     when 'env :> IProvideClock
     and 'env :> IProvideNonceSource
     and 'env :> IProvideSigner

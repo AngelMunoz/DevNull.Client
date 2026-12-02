@@ -338,6 +338,16 @@ type GuildsPage = {
   Total: int
 }
 
+type JoinedGuild = {
+  Handle: string
+  Name: string
+  Emoji: string
+  IconUrl: string option
+  MissedCommits: int
+  ReadFrom: DateTimeOffset
+  HtmlUrl: string
+}
+
 type Commit = {
   Id: string
   ShortHash: string
@@ -365,6 +375,7 @@ type Commit = {
   /// The commit in the person's own language, when translations are on.
   Translation: CommitTranslation option
   Guild: GuildSummary option
+  JoinedGuild: string option
 }
 
 and CommitNode =
@@ -2118,6 +2129,42 @@ let guildDecoder(element: JsonElement) : Result<Guild, JDeck.DecodeError> =
     }
   }
 
+let joinedGuildDecoder
+  (element: JsonElement)
+  : Result<JoinedGuild, JDeck.DecodeError> = decode {
+  let! handle = Required.Property.get ("handle", Required.string) element
+  let! name = Required.Property.get ("name", Required.string) element
+
+  let! emoji =
+    Optional.Property.get ("emoji", Optional.string) element
+    |> Result.map(Option.flatten >> Option.defaultValue "")
+
+  let! iconUrl =
+    Optional.Property.get ("icon_url", Optional.string) element
+    |> Result.map Option.flatten
+
+  let! missedCommits =
+    Optional.Property.get ("missed_commits", Optional.int) element
+    |> Result.map(Option.flatten >> Option.defaultValue 0)
+
+  let! readFrom =
+    Required.Property.get ("read_from", Required.dateTimeOffset) element
+
+  let! htmlUrl =
+    Optional.Property.get ("html_url", Optional.string) element
+    |> Result.map(Option.flatten >> Option.defaultValue "")
+
+  return {
+    Handle = handle
+    Name = name
+    Emoji = emoji
+    IconUrl = iconUrl
+    MissedCommits = missedCommits
+    ReadFrom = readFrom
+    HtmlUrl = htmlUrl
+  }
+}
+
 let authorDecoder(element: JsonElement) = decode {
   let! kind =
     Optional.Property.get ("type", Optional.string) element
@@ -2220,6 +2267,10 @@ let rec commitDecoder
     Optional.Property.get ("guild", optionalDecoder guildSummaryDecoder) element
     |> Result.map Option.flatten
 
+  let! joinedGuild =
+    Optional.Property.get ("joined_guild", Optional.string) element
+    |> Result.map Option.flatten
+
   return {
     Id = id
     ShortHash = shortHash
@@ -2246,6 +2297,7 @@ let rec commitDecoder
     ReplyPreview = replyPreview
     Translation = translation
     Guild = guild
+    JoinedGuild = joinedGuild
   }
 }
 
@@ -3585,6 +3637,11 @@ let inline decodeGuildsPage(body: string) : Result<GuildsPage, DecodeFailure> =
 let inline decodeGuildBoard(body: string) : Result<GuildBoard, DecodeFailure> =
   parseBody body guildBoardDecoder
 
+let inline decodeJoinedGuilds
+  (body: string)
+  : Result<JoinedGuild list, DecodeFailure> =
+  parseBody body (Required.Property.list("data", joinedGuildDecoder))
+
 module Me =
   let decode(body: string) = decodeMe body
 
@@ -3931,6 +3988,8 @@ module Guilds =
   let decodePage(body: string) = decodeGuildsPage body
 
   let decodeBoard(body: string) = decodeGuildBoard body
+
+  let decodeJoined(body: string) = decodeJoinedGuilds body
 
 type TransportError<'e> =
   static abstract TransportFailed: message: string -> 'e

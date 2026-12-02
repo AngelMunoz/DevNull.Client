@@ -2,6 +2,7 @@ module DevNull.Client.Layout.Website.Website
 
 open System
 open System.Reactive.Subjects
+open System.Threading
 open System.Threading.Tasks
 open Avalonia
 open Avalonia.Controls
@@ -418,14 +419,180 @@ let logRailNode(content: Control) : Control =
 
   avatar
 
+// Extracts the guild handle from a `/guilds/{handle}` route path.
+let activeGuildOf(path: string) : string voption =
+  let prefix = "/guilds/"
+
+  if path.StartsWith(prefix, StringComparison.Ordinal) then
+    let raw = path.Substring prefix.Length
+
+    let segment =
+      match raw.IndexOf '/' with
+      | index when index >= 0 -> raw.Substring(0, index)
+      | _ -> raw
+
+    if String.IsNullOrEmpty segment then
+      ValueNone
+    else
+      ValueSome(Uri.UnescapeDataString segment)
+  else
+    ValueNone
+
+let inline formatMissed(count: int) : string =
+  if count <= 0 then ""
+  elif count > 99 then "99+"
+  else string count
+
+[<Struct>]
+type JoinedGuildContext = {
+  Navigate: string -> unit
+  ActiveGuild: IObservable<string voption>
+  Compact: IObservable<bool>
+  JoinedGuilds: IObservable<JoinedGuild list>
+  Images: ImageCacheService
+}
+
+let joinedGuildIcon(images: ImageCacheService, guild: JoinedGuild) : Control =
+  match guild.IconUrl with
+  | Some url ->
+    Border()
+      .Width(18.0)
+      .Height(18.0)
+      .CornerRadius(CornerRadius 4.0)
+      .ClipToBounds(true)
+      .VerticalAlignment(VerticalAlignment.Center)
+      .Child(
+        AsyncImage.view {
+          Cache = images
+          Url = url
+          DecodeWidth = 36
+          DecodeHeight = ValueNone
+          Stretch = Stretch.UniformToFill
+          ToolTip = ValueSome guild.Name
+        }
+      )
+  | None ->
+    TextBlock()
+      .Width(18.0)
+      .FontSize(14.0)
+      .TextAlignment(TextAlignment.Center)
+      .VerticalAlignment(VerticalAlignment.Center)
+      .Text(guild.Emoji)
+
+let joinedGuildRow(context: JoinedGuildContext, guild: JoinedGuild) : Control =
+  let button =
+    Button()
+      .Name($"JoinedGuildRow_{guild.Handle}")
+      .Classes(Theme.name Theme.NavItem)
+      .HorizontalContentAlignment(HorizontalAlignment.Stretch)
+      .OnClickHandler(fun _ _ ->
+        context.Navigate("/guilds/" + Uri.EscapeDataString guild.Handle))
+
+  let detached = button.DetachedFromVisualTree
+
+  let inline scoped(source: IObservable<'value>) : IObservable<'value> =
+    source |> Observable.takeUntilOther detached
+
+  let isActive =
+    context.ActiveGuild
+    |> Observable.map(fun current ->
+      match current with
+      | ValueSome active ->
+        String.Equals(active, guild.Handle, StringComparison.OrdinalIgnoreCase)
+      | ValueNone -> false)
+    |> Observable.distinctUntilChanged
+    |> scoped
+    |> Slices.share
+
+  let missed =
+    Observable.combineLatest context.JoinedGuilds isActive
+    |> Observable.map(fun (list, active) ->
+      if active then
+        0
+      else
+        list
+        |> List.tryFind(fun item ->
+          String.Equals(
+            item.Handle,
+            guild.Handle,
+            StringComparison.OrdinalIgnoreCase
+          ))
+        |> Option.map _.MissedCommits
+        |> Option.defaultValue 0)
+    |> Observable.distinctUntilChanged
+    |> scoped
+    |> Slices.share
+
+  let compact = context.Compact |> scoped |> Slices.share
+
+  let badge =
+    Border()
+      .Name($"JoinedGuildBadge_{guild.Handle}")
+      .Classes(Theme.name Theme.AccentBack)
+      .CornerRadius(8.0)
+      .MinWidth(18.0)
+      .Height(18.0)
+      .Padding(5.0, 0.0, 5.0, 0.0)
+      .VerticalAlignment(VerticalAlignment.Center)
+      .HorizontalAlignment(HorizontalAlignment.Right)
+      .IsVisible(missed |> Observable.map(fun count -> count > 0))
+      .Child(
+        TextBlock()
+          .Classes(Theme.name Theme.Mono, Theme.name Theme.FgOnAccent)
+          .FontSize(10.0)
+          .VerticalAlignment(VerticalAlignment.Center)
+          .HorizontalAlignment(HorizontalAlignment.Center)
+          .Text(missed |> Observable.map formatMissed)
+      )
+
+  let icon =
+    joinedGuildIcon(context.Images, guild)
+      .Margin(
+        compact
+        |> Observable.map(fun isCompact ->
+          if isCompact then
+            Thickness(0.0)
+          else
+            Thickness(0.0, 0.0, 10.0, 0.0))
+      )
+
+  let name =
+    TextBlock()
+      .Text(guild.Name)
+      .FontSize(14.0)
+      .TextTrimming(TextTrimming.CharacterEllipsis)
+      .VerticalAlignment(VerticalAlignment.Center)
+      .IsVisible(compact |> Observable.map not)
+
+  let rowGrid = Grid()
+  rowGrid.ColumnDefinitions <- ColumnDefinitions("Auto,*,Auto")
+  rowGrid.HorizontalAlignment <- HorizontalAlignment.Stretch
+
+  rowGrid.Children(
+    icon.Column(0),
+    name.Column(1),
+    badge.Column(2).Margin(6.0, 0.0, 0.0, 0.0)
+  )
+  |> ignore
+
+  button.Content <- rowGrid
+  ToolTip.SetTip(button, guild.Name)
+
+  Theme.bindClass(button, Theme.NavItemActive, isActive) |> ignore
+  Theme.bindClass(button, Theme.RailItem, compact) |> ignore
+
+  button
+
 // What the sidebar content reads: its navigation, the layout band, the
 // account it docks, and the shell actions its buttons raise.
 type SidebarProps = {
   Navigate: string -> unit
   Active: BehaviorSubject<string voption>
+  ActiveGuild: IObservable<string voption>
   Compact: IObservable<bool>
   Layout: IObservable<Layout>
   Entries: NavEntry list
+  JoinedGuilds: IObservable<JoinedGuild list>
   Session: IObservable<SessionState>
   Images: ImageCacheService
   Accent: IObservable<IBrush>
@@ -572,6 +739,33 @@ let sidebar(props: SidebarProps) : Control =
     OnAccent = props.OnAccent
   }
 
+  let hasJoinedGuilds =
+    props.JoinedGuilds
+    |> Observable.map(fun list -> not list.IsEmpty)
+    |> Observable.distinctUntilChanged
+    |> Slices.share
+
+  let guildsHeaderVisible =
+    Observable.combineLatest hasJoinedGuilds props.Compact
+    |> Observable.map(fun (hasAny, isCompact) -> hasAny && not isCompact)
+    |> Observable.distinctUntilChanged
+
+  let guildsRule =
+    Border()
+      .Classes(Theme.name Theme.Hairline)
+      .BorderThickness(Thickness(0.0, 1.0, 0.0, 0.0))
+      .Margin(14.0, 8.0, 14.0, 8.0)
+      .IsVisible(hasJoinedGuilds)
+
+  let guildsHeading =
+    TextBlock()
+      .Name("YourGuildsHeading")
+      .Classes(Theme.name Theme.Mono, Theme.name Theme.FgMuted)
+      .FontSize(11.0)
+      .Margin(16.0, 2.0, 14.0, 4.0)
+      .Text("Your guilds")
+      .IsVisible(guildsHeaderVisible)
+
   let navChildren: Control array = [|
     header
     for entry in props.Entries do
@@ -579,9 +773,33 @@ let sidebar(props: SidebarProps) : Control =
     searchRow
     commitButton
     collapse
+    guildsRule
+    guildsHeading
   |]
 
-  let navList = ScrollViewer().Content(StackPanel().Children(navChildren))
+  let guildContext: JoinedGuildContext = {
+    Navigate = props.Navigate
+    ActiveGuild = props.ActiveGuild
+    Compact = props.Compact
+    JoinedGuilds = props.JoinedGuilds
+    Images = props.Images
+  }
+
+  let navList =
+    Feed.view {
+      Header = ValueSome(StackPanel().Children(navChildren))
+      Items = props.JoinedGuilds
+      KeyOf = fun guild -> guild.Handle
+      Row = fun guild -> joinedGuildRow(guildContext, guild)
+      Footer = ValueNone
+      HasMore = Observable.single false
+      ScrollTo = ValueNone
+      Ride = false
+      Restore = ValueNone
+      OnScroll = ValueNone
+      OnRide = ValueNone
+      OnNeedMore = ValueNone
+    }
 
   // The rail keeps the footer's full width: the old page margin plus
   // the nav row padding clipped the 36px avatar.
@@ -768,7 +986,58 @@ let mount(props: Props<'env>) : Mount =
   // slot — is read before this mount's own boot lands.
   let storedPath = env.Routes.Current
 
-  let routes = Routes.build env
+  let joinedGuilds = new BehaviorSubject<JoinedGuild list>([])
+  let joinedCts = new CancellationTokenSource()
+
+  let readFromOf(handle: string) : DateTimeOffset option =
+    joinedGuilds.Value
+    |> List.tryFind(fun guild ->
+      String.Equals(guild.Handle, handle, StringComparison.OrdinalIgnoreCase))
+    |> Option.map _.ReadFrom
+
+  let clearMissed(handle: string) : unit =
+    if not joinedCts.IsCancellationRequested then
+      let current = joinedGuilds.Value
+
+      let changed =
+        current
+        |> List.exists(fun guild ->
+          String.Equals(
+            guild.Handle,
+            handle,
+            StringComparison.OrdinalIgnoreCase
+          )
+          && guild.MissedCommits > 0)
+
+      if changed then
+        let updated =
+          current
+          |> List.map(fun guild ->
+            if
+              String.Equals(
+                guild.Handle,
+                handle,
+                StringComparison.OrdinalIgnoreCase
+              )
+            then
+              { guild with MissedCommits = 0 }
+            else
+              guild)
+
+        if env.Dispatcher.CheckAccess() then
+          joinedGuilds.OnNext updated
+        else
+          emitOnUi(env.Dispatcher, joinedGuilds, updated)
+
+  let routes =
+    Routes.build(
+      env,
+      {
+        ReadFrom = readFromOf
+        ClearMissed = clearMissed
+      }
+    )
+
   let router = routes.Router
 
   let navigate(url: string) = Routes.go(env, router, url)
@@ -1085,6 +1354,50 @@ let mount(props: Props<'env>) : Mount =
   |> Observable.subscribe routePaths.OnNext
   |> keep
 
+  let activeGuild =
+    routePaths
+    |> Observable.map activeGuildOf
+    |> Observable.distinctUntilChanged
+    |> Slices.share
+
+  let fetchJoined(entry: SignedInSession) =
+    let userId = entry.Session.User.Id
+
+    asyncEx {
+      match! Guilds.joined(env, { KeyFile = entry.KeyFile }) with
+      | _ when joinedCts.IsCancellationRequested -> ()
+      | Ok list ->
+        env.Dispatcher.Post(
+          (fun () ->
+            if
+              not joinedCts.IsCancellationRequested
+              && userKey session.Current = userId
+            then
+              joinedGuilds.OnNext list),
+          DispatcherPriority.Default
+        )
+      | Error error ->
+        log.LogDebug(
+          "Joined guilds did not load: {Error}",
+          bounded 300 (describe error)
+        )
+    }
+    |> fun work -> Async.Start(work, joinedCts.Token)
+
+  sessionStates
+  |> Observable.distinctUntilChangedKey userKey
+  |> Observable.subscribe(fun state ->
+    match state with
+    | SignedIn entry ->
+      if not joinedGuilds.Value.IsEmpty then
+        joinedGuilds.OnNext []
+
+      fetchJoined entry
+    | SignedOut ->
+      if not joinedGuilds.Value.IsEmpty then
+        joinedGuilds.OnNext [])
+  |> keep
+
   // The themed brushes ride the app's own resource observables, which
   // outlive every mount and never let a detached binding go. The
   // arrangement mirrors the brushes it binds, so a retired tree holds
@@ -1202,9 +1515,11 @@ let mount(props: Props<'env>) : Mount =
     sidebar {
       Navigate = navigate
       Active = activeSection
+      ActiveGuild = activeGuild
       Compact = compact
       Layout = layout
       Entries = entries
+      JoinedGuilds = joinedGuilds
       Session = sessionStates
       Images = (env :> IProvideImageCache).ImageCache
       Accent = accentBrushes
@@ -1422,8 +1737,13 @@ let mount(props: Props<'env>) : Mount =
   let root = Panel().Children(split, composeLayer, searchLayer, undoLayer)
 
   let dispose() =
+    joinedCts.Cancel()
+    joinedCts.Dispose()
+    joinedGuilds.OnCompleted()
+
     let subjects: IDisposable list = [
       activeSection
+      joinedGuilds
       layout
       expanded
       compact

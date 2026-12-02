@@ -592,6 +592,50 @@ module Parts =
         args.Handled <- true
         source.OnOpenGuild guild.Handle)
 
+  let guildHandleTag(source: Source, handle: string) : Control =
+    Button()
+      .Name("GuildTag")
+      .Classes(Theme.name Theme.GhostButton)
+      .Padding(0.0)
+      .HorizontalAlignment(HorizontalAlignment.Left)
+      .VerticalAlignment(VerticalAlignment.Center)
+      .Content(
+        Border()
+          .Classes(Theme.name Theme.Chip)
+          .CornerRadius(999.0)
+          .Child(
+            TextBlock()
+              .Classes(Theme.name Theme.Muted)
+              .FontSize(11.0)
+              .Text("#" + handle)
+          )
+      )
+      .OnClickHandler(fun _ args ->
+        args.Handled <- true
+        source.OnOpenGuild handle)
+
+  let joinedGuildLine(props: Props, source: Source, handle: string) : Control =
+    let badge =
+      match props.Commit.Guild with
+      | Some guild when guild.Handle = handle ->
+        guildTag(source, guild, props.Images)
+      | _ -> guildHandleTag(source, handle)
+
+    StackPanel()
+      .Name("JoinedGuildLine")
+      .Orientation(Orientation.Horizontal)
+      .Spacing(6.0)
+      .Margin(0.0, 4.0, 0.0, 0.0)
+      .VerticalAlignment(VerticalAlignment.Center)
+      .Children(
+        TextBlock()
+          .Classes(Theme.name Theme.Muted)
+          .FontSize(11.0)
+          .VerticalAlignment(VerticalAlignment.Center)
+          .Text("because you joined"),
+        badge
+      )
+
   let translationLine(props: Props, commit: Commit) : Control =
     let line(view: TranslationView voption) : Control =
       match view with
@@ -1686,8 +1730,10 @@ let view(props: Props) : Control =
     Parts.bodyView(props, commit)
     Parts.translationLine(props, commit)
 
-    match commit.Guild, props.Flyout with
-    | Some guild, ValueSome source when not dense ->
+    match commit.JoinedGuild, commit.Guild, props.Flyout with
+    | Some handle, _, ValueSome source when not dense ->
+      Parts.joinedGuildLine(props, source, handle)
+    | None, Some guild, ValueSome source when not dense ->
       Parts.guildTag(source, guild, props.Images)
     | _ -> ()
 

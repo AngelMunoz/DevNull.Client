@@ -84,6 +84,7 @@ let commitOf(translation: CommitTranslation option) : Commit = {
   ReplyPreview = None
   Translation = translation
   Guild = None
+  JoinedGuild = None
 }
 
 let startShellWithTranslations

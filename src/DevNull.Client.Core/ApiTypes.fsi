@@ -153,6 +153,18 @@ type GuildsPage = {
   Total: int
 }
 
+/// One joined guild as the signed-in user's guild list returns it,
+/// with its missed commit count and read watermark.
+type JoinedGuild = {
+  Handle: string
+  Name: string
+  Emoji: string
+  IconUrl: string option
+  MissedCommits: int
+  ReadFrom: DateTimeOffset
+  HtmlUrl: string
+}
+
 /// One issue or pull request a `#number` reference can name: the card
 /// the site's own suggestion carries.
 type Issue = {
@@ -383,6 +395,8 @@ type Commit = {
   Translation: CommitTranslation option
   /// The guild this commit was posted to, when it was posted to one.
   Guild: GuildSummary option
+  /// The handle of the joined guild this commit surfaced from, when it did.
+  JoinedGuild: string option
 }
 
 /// A commit or a tombstone, as lists and ancestors return them.
@@ -1346,6 +1360,10 @@ module Guilds =
   /// Reads one guild board envelope: the commits, the guild row, the
   /// pinned commit, and the moderator fact.
   val decodeBoard: body: string -> Result<GuildBoard, DecodeFailure>
+
+  /// Reads the `{data: [...]}` envelope of joined guilds with missed
+  /// commit counts and read watermarks.
+  val decodeJoined: body: string -> Result<JoinedGuild list, DecodeFailure>
 
 /// The transport could not reach the server.
 type TransportError<'e> =

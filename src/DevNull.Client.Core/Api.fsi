@@ -747,6 +747,12 @@ module Guilds =
     Page: int
   }
 
+  /// One joined-guilds read.
+  type JoinedRequest = { KeyFile: string }
+
+  /// One guild board marked read by handle.
+  type MarkReadRequest = { KeyFile: string; Handle: string }
+
   /// Reads one page of the guild directory, twenty-four a page,
   /// ordered by member count. The server answers 404 while the feature
   /// is off for the viewer; the refusal rides the ordinary Rejected
@@ -768,6 +774,34 @@ module Guilds =
   /// moderator fact. A paused guild still reads; only posting refuses.
   val show:
     env: 'env * request: ShowRequest -> Async<Result<GuildBoard, 'e>>
+      when 'env :> IProvideClock
+      and 'env :> IProvideNonceSource
+      and 'env :> IProvideSigner
+      and 'env :> IProvideHttp
+      and NonceError<'e>
+      and SigningError<'e>
+      and TransportError<'e>
+      and Rejected<'e>
+      and DecodeError<'e>
+
+  /// Reads the signed-in user's joined guilds with missed commit counts
+  /// and read watermarks. The server answers 404 when the feature is
+  /// unavailable; the refusal rides the ordinary Rejected path.
+  val joined:
+    env: 'env * request: JoinedRequest -> Async<Result<JoinedGuild list, 'e>>
+      when 'env :> IProvideClock
+      and 'env :> IProvideNonceSource
+      and 'env :> IProvideSigner
+      and 'env :> IProvideHttp
+      and NonceError<'e>
+      and SigningError<'e>
+      and TransportError<'e>
+      and Rejected<'e>
+      and DecodeError<'e>
+
+  /// Marks a guild board read up to now for the signed-in user.
+  val markRead:
+    env: 'env * request: MarkReadRequest -> Async<Result<unit, 'e>>
       when 'env :> IProvideClock
       and 'env :> IProvideNonceSource
       and 'env :> IProvideSigner

@@ -8573,6 +8573,7 @@ let tests =
             ReplyPreview = None
             Translation = None
             Guild = None
+            JoinedGuild = None
           }
 
           // The row sits in a 360-wide host: the identity line must trim

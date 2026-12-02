@@ -1,5 +1,6 @@
 module DevNull.Client.GuildBoard
 
+open System
 open DevNull.Client.Core
 open DevNull.Client.Core.ApiTypes
 open DevNull.Client.Errors
@@ -108,3 +109,35 @@ module GuildBoard =
           |> List.filter(fun node -> keyOf node <> keyOf pinned)
           |> List.map(fun node -> node, false))
     | None -> state.Commits |> List.map(fun node -> node, false)
+
+  [<Struct>]
+  type ReadScan = {
+    ReadFrom: DateTimeOffset
+    ViewerHandle: string
+  }
+
+  [<TailCall>]
+  let rec walkFirstRead
+    (scan: ReadScan, remaining: CommitNode list, sawOther: bool)
+    : string option =
+    match remaining with
+    | [] -> None
+    | Tombstone _ :: rest -> walkFirstRead(scan, rest, sawOther)
+    | LiveCommit commit :: rest ->
+      if commit.CreatedAt <= scan.ReadFrom then
+        if sawOther then Some commit.Id else None
+      else
+        let fromOther = Author.handle commit.Author <> scan.ViewerHandle
+        walkFirstRead(scan, rest, sawOther || fromOther)
+
+  let firstReadCommitId
+    (commits: CommitNode list, readFrom: DateTimeOffset, viewerHandle: string)
+    : string option =
+    walkFirstRead(
+      {
+        ReadFrom = readFrom
+        ViewerHandle = viewerHandle
+      },
+      commits,
+      false
+    )

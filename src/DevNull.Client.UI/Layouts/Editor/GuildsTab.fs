@@ -11,6 +11,7 @@ open Avalonia.Media
 open Avalonia.Threading
 open NXUI.Extensions
 open FSharp.Control.Reactive
+open IcedTasks
 open MVUish.Avalonia
 open DevNull.Client
 open DevNull.Client.Components
@@ -22,6 +23,7 @@ open DevNull.Client.Core.Http
 open DevNull.Client.Env
 open DevNull.Client.Errors
 open DevNull.Client.Formatting
+open DevNull.Client.GuildBoard
 open DevNull.Client.Icons
 open DevNull.Client.ImageCache
 open DevNull.Client.Stores
@@ -41,6 +43,9 @@ type Props<'env
   Now: unit -> DateTimeOffset
   OnOpenGuild: string -> unit
   OnCount: int -> unit
+  OnCreateGuild: unit -> unit
+  OnChanged: unit -> unit
+  OnGuilds: Guild list -> unit
 }
 
 module State =
@@ -57,6 +62,8 @@ module State =
     Total: int
     LastPage: int
     Refused: bool
+    Busy: Set<string>
+    Error: AppError option
   }
 
   type Msg =
@@ -66,10 +73,23 @@ module State =
     | NextPage
     | Arrived of ask: Ask * Result<GuildsPage, AppError>
     | Opened of handle: string
+    | JoinToggled of guild: Guild
+    | JoinDone of
+      handle: string *
+      prior: Guild *
+      joining: bool *
+      Result<unit, AppError>
+    | MuteToggled of guild: Guild
+    | MuteDone of
+      handle: string *
+      prior: Guild *
+      muting: bool *
+      Result<unit, AppError>
+    | CreateRequested
 
   let read
     (props: Props<'env>, ask: Ask)
-    : Async<Ask * Result<GuildsPage, AppError>> = async {
+    : Async<Ask * Result<GuildsPage, AppError>> = asyncEx {
     let! outcome =
       Guilds.list(
         props.Env,
@@ -82,6 +102,45 @@ module State =
 
     return ask, outcome
   }
+
+  let toggleJoin
+    (props: Props<'env>, prior: Guild, joining: bool)
+    : Async<string * Guild * bool * Result<unit, AppError>> = asyncEx {
+    let request: Guilds.HandleRequest = {
+      KeyFile = props.Session.KeyFile
+      Handle = prior.Handle
+    }
+
+    let! outcome =
+      if joining then
+        Guilds.join(props.Env, request)
+      else
+        Guilds.leave(props.Env, request)
+
+    return prior.Handle, prior, joining, outcome
+  }
+
+  let toggleMute
+    (props: Props<'env>, prior: Guild, muting: bool)
+    : Async<string * Guild * bool * Result<unit, AppError>> = asyncEx {
+    let request: Guilds.HandleRequest = {
+      KeyFile = props.Session.KeyFile
+      Handle = prior.Handle
+    }
+
+    let! outcome =
+      if muting then
+        Guilds.mute(props.Env, request)
+      else
+        Guilds.unmute(props.Env, request)
+
+    return prior.Handle, prior, muting, outcome
+  }
+
+  let inline replaceRow(rows: Guild list, updated: Guild) : Guild list =
+    rows
+    |> List.map(fun item ->
+      if item.Handle = updated.Handle then updated else item)
 
   let fire(props: Props<'env>, model: Model, ask: Ask) : Model * Cmd<Msg> =
     match model.Out with
@@ -106,6 +165,8 @@ module State =
         Total = 0
         LastPage = 1
         Refused = false
+        Busy = Set.empty
+        Error = None
       },
       { Query = None; Page = 1 }
     )
@@ -144,33 +205,121 @@ module State =
                   Total = answered.Total
                   LastPage = answered.LastPage
                   Refused = false
+                  Error = None
             }
           | Error(Refused(status, _, _)) when status = 404 -> {
               model with
                   Refused = true
+                  Error = None
             }
           | Error _ -> model
 
         let resting = { landed with Out = ValueNone }
 
-        let countCmd =
+        let reportCmd =
           match outcome with
-          | Ok answered -> Cmd.ofAction(fun () -> props.OnCount answered.Total)
+          | Ok answered ->
+            Cmd.batch [
+              Cmd.ofAction(fun () -> props.OnCount answered.Total)
+              Cmd.ofAction(fun () -> props.OnGuilds answered.Items)
+            ]
           | Error _ -> Cmd.none
 
         match resting.Wanted with
         | ValueSome wanted ->
           let next, cmd = fire(props, resting, wanted)
-          next, Cmd.batch [ countCmd; cmd ]
-        | ValueNone -> resting, countCmd
+          next, Cmd.batch [ reportCmd; cmd ]
+        | ValueNone -> resting, reportCmd
       else
         model, Cmd.none
     | Opened handle -> model, Cmd.ofAction(fun () -> props.OnOpenGuild handle)
+    | JoinToggled guild ->
+      if model.Busy.Contains guild.Handle then
+        model, Cmd.none
+      else
+        let joining = not guild.IsJoined
+        let optimistic = GuildBoard.applyJoined(guild, joining)
+
+        {
+          model with
+              Rows = replaceRow(model.Rows, optimistic)
+              Busy = model.Busy.Add guild.Handle
+              Error = None
+        },
+        Cmd.OfAsync.perform toggleJoin (props, guild, joining) JoinDone
+    | JoinDone(handle, prior, _, outcome) ->
+      let nextBusy = model.Busy.Remove handle
+
+      match outcome with
+      | Ok() ->
+        let rows = model.Rows
+
+        {
+          model with
+              Busy = nextBusy
+              Error = None
+        },
+        Cmd.batch [
+          Cmd.ofAction props.OnChanged
+          Cmd.ofAction(fun () -> props.OnGuilds rows)
+        ]
+      | Error error ->
+        {
+          model with
+              Rows = replaceRow(model.Rows, prior)
+              Busy = nextBusy
+              Error = Some error
+        },
+        Cmd.none
+    | MuteToggled guild ->
+      if model.Busy.Contains guild.Handle || not guild.IsJoined then
+        model, Cmd.none
+      else
+        let muting = not guild.IsMuted
+        let optimistic = { guild with IsMuted = muting }
+
+        {
+          model with
+              Rows = replaceRow(model.Rows, optimistic)
+              Busy = model.Busy.Add guild.Handle
+              Error = None
+        },
+        Cmd.OfAsync.perform toggleMute (props, guild, muting) MuteDone
+    | MuteDone(handle, prior, _, outcome) ->
+      let nextBusy = model.Busy.Remove handle
+
+      match outcome with
+      | Ok() ->
+        let rows = model.Rows
+
+        {
+          model with
+              Busy = nextBusy
+              Error = None
+        },
+        Cmd.batch [
+          Cmd.ofAction props.OnChanged
+          Cmd.ofAction(fun () -> props.OnGuilds rows)
+        ]
+      | Error error ->
+        {
+          model with
+              Rows = replaceRow(model.Rows, prior)
+              Busy = nextBusy
+              Error = Some error
+        },
+        Cmd.none
+    | CreateRequested -> model, Cmd.ofAction props.OnCreateGuild
+
+[<Struct>]
+type DirectoryRow = { Guild: Guild; Busy: bool }
 
 let inline factsOf(guild: Guild) : string =
   [
     if guild.IsJoined then
       "joined"
+    if guild.IsMuted then
+      "muted"
     if guild.IsPaused then
       "paused"
     $"{shortCount guild.MemberCount} members"
@@ -210,10 +359,12 @@ let markOf(props: Props<'env>, guild: Guild) : Control =
       )
 
 let row
-  (props: Props<'env>, guild: Guild, dispatch: Dispatch<State.Msg>)
+  (props: Props<'env>, item: DirectoryRow, dispatch: Dispatch<State.Msg>)
   : Control =
+  let guild = item.Guild
+
   let grid =
-    Grid(ColumnDefinitions = ColumnDefinitions "28,120,*,150")
+    Grid(ColumnDefinitions = ColumnDefinitions "28,120,*,170")
       .Children(
         markOf(props, guild).Column(0),
         TextBlock()
@@ -241,19 +392,63 @@ let row
           .Column(3)
       )
 
+  let openButton =
+    Button()
+      .Name("GuildsTabRow")
+      .Classes(Theme.name Theme.GhostButton)
+      .HorizontalAlignment(HorizontalAlignment.Stretch)
+      .HorizontalContentAlignment(HorizontalAlignment.Stretch)
+      .MinHeight(48.0)
+      .Padding(Thickness(16.0, 12.0, 8.0, 12.0))
+      .Content(grid)
+      .OnClickHandler(fun _ _ -> dispatch(State.Opened guild.Handle))
+
+  let actions: Control array = [|
+    Button()
+      .Name($"GuildsTabJoin-{guild.Handle}")
+      .Classes(Theme.name Theme.GhostButton)
+      .Padding(Thickness(8.0, 4.0))
+      .IsEnabled(not item.Busy)
+      .Content(
+        TextBlock()
+          .Classes(Theme.name Theme.Mono)
+          .FontSize(11.0)
+          .Text(if guild.IsJoined then "LEAVE" else "JOIN")
+      )
+      .OnClickHandler(fun _ args ->
+        args.Handled <- true
+        dispatch(State.JoinToggled guild))
+    if guild.IsJoined then
+      Button()
+        .Name($"GuildsTabMute-{guild.Handle}")
+        .Classes(Theme.name Theme.GhostButton)
+        .Padding(Thickness(8.0, 4.0))
+        .IsEnabled(not item.Busy)
+        .Content(
+          TextBlock()
+            .Classes(Theme.name Theme.Mono, Theme.name Theme.FgMuted)
+            .FontSize(11.0)
+            .Text(if guild.IsMuted then "UNMUTE" else "MUTE")
+        )
+        .OnClickHandler(fun _ args ->
+          args.Handled <- true
+          dispatch(State.MuteToggled guild))
+  |]
+
+  let actionBar =
+    StackPanel()
+      .Orientation(Orientation.Horizontal)
+      .Spacing(6.0)
+      .VerticalAlignment(VerticalAlignment.Center)
+      .Margin(Thickness(0.0, 0.0, 12.0, 0.0))
+      .Children(actions)
+
   Border()
     .Classes(Theme.name Theme.Hairline)
     .BorderThickness(Thickness(0.0, 0.0, 0.0, 1.0))
     .Child(
-      Button()
-        .Name("GuildsTabRow")
-        .Classes(Theme.name Theme.GhostButton)
-        .HorizontalAlignment(HorizontalAlignment.Stretch)
-        .HorizontalContentAlignment(HorizontalAlignment.Stretch)
-        .MinHeight(48.0)
-        .Padding(Thickness(16.0, 12.0, 16.0, 12.0))
-        .Content(grid)
-        .OnClickHandler(fun _ _ -> dispatch(State.Opened guild.Handle))
+      Grid(ColumnDefinitions = ColumnDefinitions "*,Auto")
+        .Children(openButton.Column(0), actionBar.Column(1))
     )
 
 let headText(current: State.Model) : string =
@@ -280,6 +475,21 @@ let view
     |> Observable.map _.Refused
     |> Observable.map not
     |> Observable.distinctUntilChanged
+    |> Slices.share
+
+  let newGuild =
+    Button()
+      .Name("GuildsTabNewGuild")
+      .Classes(Theme.name Theme.GhostButton)
+      .Padding(Thickness(8.0, 4.0))
+      .Content(
+        TextBlock()
+          .Classes(Theme.name Theme.Mono, Theme.name Theme.FgAccent)
+          .FontSize(11.0)
+          .Text("+ NEW GUILD")
+      )
+      .IsVisible(offered)
+      .OnClickHandler(fun _ _ -> dispatch State.CreateRequested)
 
   let pager =
     StackPanel()
@@ -287,6 +497,7 @@ let view
       .Spacing(8.0)
       .VerticalAlignment(VerticalAlignment.Center)
       .Children(
+        newGuild,
         Button()
           .Name("GuildsTabPrevPage")
           .Classes(Theme.name Theme.GhostButton)
@@ -418,21 +629,28 @@ let view
         |> Observable.distinctUntilChanged
       )
 
-  let note =
-    TextBlock()
-      .Classes(Theme.name Theme.Mono, Theme.name Theme.FgMuted)
-      .FontSize(12.0)
-      .Margin(16.0)
-      .HorizontalAlignment(HorizontalAlignment.Center)
-      .Text("Join or create a guild on the site.")
+  let writeError =
+    PageChrome.errorPanel(
+      model |> Observable.map _.Error |> Observable.distinctUntilChanged
+    )
+
+  let items =
+    model
+    |> Observable.map(fun current ->
+      current.Rows
+      |> List.map(fun guild -> {
+        Guild = guild
+        Busy = current.Busy.Contains guild.Handle
+      }))
+    |> Observable.distinctUntilChanged
 
   let rows =
     Feed.view {
       Header = ValueNone
-      Items = model |> Observable.map _.Rows |> Observable.distinctUntilChanged
-      KeyOf = fun guild -> guild.Handle
-      Row = fun guild -> row(props, guild, dispatch)
-      Footer = ValueSome note
+      Items = items
+      KeyOf = fun item -> item.Guild.Handle
+      Row = fun item -> row(props, item, dispatch)
+      Footer = ValueNone
       HasMore = Observable.single false
       ScrollTo = ValueNone
       Ride = false
@@ -446,7 +664,9 @@ let view
     .Name("EditorGuildsTab")
     .LastChildFill(true)
     .Children(
-      StackPanel().Children(headBar, searchBar, refused, empty).DockTop(),
+      StackPanel()
+        .Children(headBar, searchBar, writeError, refused, empty)
+        .DockTop(),
       rows.IsVisible(offered)
     )
 

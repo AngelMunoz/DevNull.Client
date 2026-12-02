@@ -305,3 +305,38 @@ module EditorState =
           |> List.map(fun tab ->
             if tab.Id = id then EditorTab.markSeen tab else tab)
   }
+
+  let inline sameHandle(left: string, right: string) =
+    System.String.Equals(left, right, System.StringComparison.OrdinalIgnoreCase)
+
+  let syncGuildDirty(joined: JoinedGuild list, state: EditorState) = {
+    state with
+        Tabs =
+          state.Tabs
+          |> List.map(fun tab ->
+            match TabId.guildHandle tab.Id with
+            | Some handle ->
+              if tab.Id = state.ActiveTab then
+                EditorTab.withDirty(0, tab)
+              else
+                let missed =
+                  joined
+                  |> List.tryFind(fun guild ->
+                    sameHandle(guild.Handle, handle))
+                  |> Option.map _.MissedCommits
+                  |> Option.defaultValue 0
+
+                EditorTab.withDirty(missed, tab)
+            | None -> tab)
+  }
+
+  let clearGuildDirty(handle: string, state: EditorState) = {
+    state with
+        Tabs =
+          state.Tabs
+          |> List.map(fun tab ->
+            match TabId.guildHandle tab.Id with
+            | Some tabHandle when sameHandle(tabHandle, handle) ->
+              EditorTab.withDirty(0, tab)
+            | _ -> tab)
+  }

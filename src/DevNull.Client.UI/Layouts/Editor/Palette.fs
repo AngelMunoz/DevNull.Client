@@ -24,6 +24,8 @@ open DevNull.Client.UiClock
 
 type Command =
   | SwitchRef of LogKind
+  | OpenGuilds
+  | NewGuild
   | OpenNotifications
   | OpenPanel of EditorPanel.Tab
   | UseDefaultLayout
@@ -32,6 +34,8 @@ let commands = [
   SwitchRef LogKind.Latest
   SwitchRef LogKind.Following
   SwitchRef LogKind.Trending
+  OpenGuilds
+  NewGuild
   OpenNotifications
   OpenPanel EditorPanel.Activity
   OpenPanel EditorPanel.Remotes
@@ -42,6 +46,8 @@ let commands = [
 let label(command: Command) =
   match command with
   | SwitchRef log -> $"switch ref: {LogLabel.ofKind log}"
+  | OpenGuilds -> "open buffer: GUILDS"
+  | NewGuild -> "new guild"
   | OpenNotifications -> "open panel: NOTIFICATIONS"
   | OpenPanel tab -> $"open panel: {EditorPanel.tabLabel tab}"
   | UseDefaultLayout -> "use default layout"
@@ -62,6 +68,8 @@ type Props<'env
   OnOpenRepo: string -> unit
   OnOpenCommit: string -> unit
   OnOpenGuild: string -> unit
+  OnOpenGuilds: unit -> unit
+  OnNewGuild: unit -> unit
   OnOpenOrg: string -> unit
   OnOpenSearch: string -> unit
   OnSelectRef: LogKind -> unit
@@ -113,6 +121,8 @@ let searchNav(props: Props<'env>) : INavigable = {
 let runCommand(props: Props<'env>, command: Command) =
   match command with
   | SwitchRef log -> props.OnSelectRef log
+  | OpenGuilds -> props.OnOpenGuilds()
+  | NewGuild -> props.OnNewGuild()
   | OpenNotifications -> props.OnOpenNotifications()
   | OpenPanel tab -> props.OnOpenPanel tab
   | UseDefaultLayout -> props.OnUseDefaultLayout()

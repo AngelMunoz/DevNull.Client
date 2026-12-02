@@ -81,7 +81,7 @@ type EditorMount =
 val mount: dispatcher: IDispatcher * props: Props<'env> -> Control * IDisposable
 
 /// Mounts the editor with its command surface. `Send` enters the same
-/// update path as the frame's own controls; `Escape` closes the palette
-/// before the panel; `OverlayOpen` reports only the palette, because
-/// the docked panel is not modal.
+/// update path as the frame's own controls; `Escape` closes guild
+/// modals and the palette before the panel; `OverlayOpen` reports the
+/// palette and guild modals, because the docked panel is not modal.
 val mountFor: dispatcher: IDispatcher * props: Props<'env> -> EditorMount

@@ -15,6 +15,7 @@ open IcedTasks
 open Microsoft.Extensions.Logging
 open MVUish.Avalonia
 open DevNull.Client
+open DevNull.Client.Components
 open DevNull.Client.Editor
 open DevNull.Client.AttachmentSources
 open DevNull.Client.Components.CommitCard
@@ -27,6 +28,7 @@ open DevNull.Client.Core.Http
 open DevNull.Client.Env
 open DevNull.Client.Errors
 open DevNull.Client.Formatting
+open DevNull.Client.GuildBoard
 open DevNull.Client.Icons
 open DevNull.Client.ImageCache
 open DevNull.Client.Natives
@@ -110,6 +112,7 @@ type Runtime = {
   CloseGuildTab: string -> unit
   GuildTabs: IObservable<Map<string, Control>>
   RefreshGuild: string -> unit
+  SendGuildNotice: string * string -> unit
   /// One remote chat tab per open conversation.
   OpenRemote: ChatTarget -> unit
   CloseRemote: string -> unit
@@ -148,7 +151,12 @@ type Model = {
   UserId: string option
   AccountRemotes: MeRemotes option
   Guilds: Map<string, Guild>
+  GuildModerated: Set<string>
+  JoinedGuilds: JoinedGuild list
   GuildCount: int
+  GuildFormOpen: GuildFormDialog.FormMode option
+  GuildReportOpen: string option
+  GuildNotice: string option
 }
 
 type Msg =
@@ -175,6 +183,10 @@ type Msg =
   | ProblemsMoreRequested
   | ProblemsAppended of Result<NotificationPage, AppError>
   | QueueFetched of Result<ScheduledPage, AppError>
+  | JoinedGuildsRefresh
+  | JoinedGuildsFetched of Result<JoinedGuild list, AppError>
+  | GuildMissedCleared of handle: string
+  | GuildsObserved of Guild list
   | FetchObserved of string * Result<unit, string>
   | QuoteRequested of Commit
   | ReplyRequested of Commit
@@ -188,6 +200,13 @@ type Msg =
   | GuildCounted of int
   | GuildChanged of string * GuildTab.Snapshot
   | StageGuild of string
+  | GuildFormOpened of GuildFormDialog.FormMode
+  | GuildFormClosed
+  | GuildFormSaved of mode: GuildFormDialog.FormMode * guild: Guild
+  | GuildFormPending of mode: GuildFormDialog.FormMode * message: string
+  | GuildReportOpened of handle: string
+  | GuildReportClosed
+  | GuildNoticeDismissed
   | OpenThreadById of string
   | OpenCompose
   | PaletteToggled
@@ -417,7 +436,12 @@ let initial(props: Props<'env>, history: HistoryTab.Snapshot) = {
   UserId = Some props.Session.Session.User.Id
   AccountRemotes = props.Session.Session.Remotes
   Guilds = Map.empty
+  GuildModerated = Set.empty
+  JoinedGuilds = []
   GuildCount = 0
+  GuildFormOpen = None
+  GuildReportOpen = None
+  GuildNotice = None
 }
 
 let unreadOf(state: SessionState) =
@@ -447,6 +471,11 @@ let readQueue(props: Props<'env>) : Async<Result<ScheduledPage, AppError>> =
     }
   )
 
+let readJoinedGuilds
+  (props: Props<'env>, keyFile: string)
+  : Async<Result<JoinedGuild list, AppError>> =
+  Guilds.joined(props.Env, { KeyFile = keyFile })
+
 let addOutput(refName: string, result: Result<unit, string>, model: Model) = {
   model with
       Output =
@@ -457,6 +486,19 @@ let addOutput(refName: string, result: Result<unit, string>, model: Model) = {
               match result with
               | Ok() -> "ok"
               | Error message -> $"failed: {message}"
+            At = model.Now
+          },
+          model.Output
+        )
+}
+
+let addOutputNote(refName: string, note: string, model: Model) = {
+  model with
+      Output =
+        EditorPanel.appendOutput(
+          {
+            Ref = refName
+            Result = note
             At = model.Now
           },
           model.Output
@@ -856,12 +898,27 @@ let update(args: UpdateArgs<'env>, msg: Msg, model: Model) =
           UserId = user
           AccountRemotes = account
           Frame = frame
+          JoinedGuilds = if switched then [] else model.JoinedGuilds
+          Guilds = if switched then Map.empty else model.Guilds
+          GuildModerated = if switched then Set.empty else model.GuildModerated
     }
 
-    if switched || flipped then
-      next, Cmd.ofAction(fun () -> args.Runtime.ResetRemotes state)
-    else
-      next, Cmd.none
+    let resetCmd =
+      if switched || flipped then
+        Cmd.ofAction(fun () -> args.Runtime.ResetRemotes state)
+      else
+        Cmd.none
+
+    let joinedCmd =
+      match state with
+      | SignedIn signed when switched ->
+        Cmd.OfAsync.perform
+          readJoinedGuilds
+          (args.Props, signed.KeyFile)
+          JoinedGuildsFetched
+      | _ -> Cmd.none
+
+    next, Cmd.batch [ resetCmd; joinedCmd ]
   | RemotesChanged count ->
     let next = { model with RemoteCount = count }
 
@@ -918,12 +975,55 @@ let update(args: UpdateArgs<'env>, msg: Msg, model: Model) =
   | OpenGuild handle -> openGuild(args, handle, model)
   | GuildCounted total -> { model with GuildCount = total }, Cmd.none
   | GuildChanged(handle, snapshot) ->
+    let key = handle.ToLowerInvariant()
+
     let guilds =
       match snapshot.Guild with
-      | Some guild -> model.Guilds |> Map.add handle guild
+      | Some guild -> model.Guilds |> Map.add key guild
       | None -> model.Guilds
 
+    let moderated =
+      if snapshot.CanModerate then
+        model.GuildModerated.Add key
+      else
+        model.GuildModerated.Remove key
+
+    {
+      model with
+          Guilds = guilds
+          GuildModerated = moderated
+    },
+    Cmd.none
+  | GuildsObserved rows ->
+    let guilds =
+      rows
+      |> List.fold
+        (fun acc guild ->
+          acc |> Map.add (guild.Handle.ToLowerInvariant()) guild)
+        model.Guilds
+
     { model with Guilds = guilds }, Cmd.none
+  | JoinedGuildsRefresh ->
+    model,
+    Cmd.OfAsync.perform
+      readJoinedGuilds
+      (args.Props, args.Props.Session.KeyFile)
+      JoinedGuildsFetched
+  | JoinedGuildsFetched(Ok joined) ->
+    {
+      model with
+          JoinedGuilds = joined
+          Frame = EditorState.syncGuildDirty(joined, model.Frame)
+    },
+    Cmd.none
+  | JoinedGuildsFetched(Error _) -> model, Cmd.none
+  | GuildMissedCleared handle ->
+    {
+      model with
+          JoinedGuilds = GuildBoard.clearMissed(model.JoinedGuilds, handle)
+          Frame = EditorState.clearGuildDirty(handle, model.Frame)
+    },
+    Cmd.none
   | StageGuild _ ->
     let next = {
       model with
@@ -936,6 +1036,97 @@ let update(args: UpdateArgs<'env>, msg: Msg, model: Model) =
     Cmd.ofAction(fun () ->
       args.Runtime.CloseRemotesInbox()
       args.Runtime.ShowTerminal FreshTerm)
+  | GuildFormOpened mode ->
+    {
+      model with
+          GuildFormOpen = Some mode
+          FlyoutOpen = false
+    },
+    Cmd.none
+  | GuildFormClosed -> { model with GuildFormOpen = None }, Cmd.none
+  | GuildFormSaved(mode, guild) ->
+    let key = guild.Handle.ToLowerInvariant()
+
+    let outputRef =
+      match mode with
+      | GuildFormDialog.Create -> $"guild create #{guild.Handle}"
+      | GuildFormDialog.Claim handle -> $"guild claim #{handle}"
+      | GuildFormDialog.Edit _ -> $"guild edit #{guild.Handle}"
+
+    let baseModel =
+      addOutput(
+        outputRef,
+        Ok(),
+        {
+          model with
+              GuildFormOpen = None
+              GuildNotice = None
+              Guilds = model.Guilds |> Map.add key guild
+        }
+      )
+
+    let refreshJoined =
+      Cmd.OfAsync.perform
+        readJoinedGuilds
+        (args.Props, args.Props.Session.KeyFile)
+        JoinedGuildsFetched
+
+    match mode with
+    | GuildFormDialog.Create ->
+      let opened, openCmd = openGuild(args, guild.Handle, baseModel)
+      opened, Cmd.batch [ openCmd; refreshJoined ]
+    | GuildFormDialog.Claim _
+    | GuildFormDialog.Edit _ ->
+      baseModel,
+      Cmd.batch [
+        Cmd.ofAction(fun () -> args.Runtime.RefreshGuild guild.Handle)
+        refreshJoined
+      ]
+  | GuildFormPending(mode, message) ->
+    let outputRef, targetHandle =
+      match mode with
+      | GuildFormDialog.Create -> "guild create", None
+      | GuildFormDialog.Claim handle -> $"guild claim #{handle}", Some handle
+      | GuildFormDialog.Edit guild ->
+        $"guild edit #{guild.Handle}", Some guild.Handle
+
+    let targetOpen =
+      targetHandle
+      |> Option.exists(fun handle ->
+        model.Frame
+        |> EditorState.tabs
+        |> List.exists(fun tab ->
+          TabId.guildHandle(EditorTab.id tab)
+          |> Option.exists(fun h ->
+            String.Equals(h, handle, StringComparison.OrdinalIgnoreCase))))
+
+    let logged =
+      addOutputNote(
+        outputRef,
+        $"pending: {message}",
+        {
+          model with
+              GuildFormOpen = None
+              GuildNotice = if targetOpen then None else Some message
+        }
+      )
+
+    let noticeCmd =
+      match targetHandle with
+      | Some handle when targetOpen ->
+        Cmd.ofAction(fun () -> args.Runtime.SendGuildNotice(handle, message))
+      | _ -> Cmd.none
+
+    logged, noticeCmd
+  | GuildReportOpened handle ->
+    {
+      model with
+          GuildReportOpen = Some handle
+          FlyoutOpen = false
+    },
+    Cmd.none
+  | GuildReportClosed -> { model with GuildReportOpen = None }, Cmd.none
+  | GuildNoticeDismissed -> { model with GuildNotice = None }, Cmd.none
   | PaletteToggled ->
     if model.PaletteOpen then
       { model with PaletteOpen = false },
@@ -1259,6 +1450,12 @@ let view(args: ViewArgs<'env>) : Control =
         })
     )
 
+  let mutedGuilds(current: Model) : Set<string> =
+    current.Guilds
+    |> Map.fold
+      (fun acc key guild -> if guild.IsMuted then acc.Add key else acc)
+      Set.empty
+
   let explorerView(current: Model) : Control =
     Explorer.view {
       Selected = EditorState.selectedRef current.Frame
@@ -1266,20 +1463,33 @@ let view(args: ViewArgs<'env>) : Control =
       Queue = current.Queue
       QueueHint = None
       GuildCount = current.GuildCount
+      JoinedGuilds = current.JoinedGuilds
+      MutedGuilds = mutedGuilds current
       Viewer = props.Session.Session.User.Handle
       OnSelectRef = fun log -> dispatch(RefSelected log)
       OnOpenSaved = fun () -> dispatch OpenSaved
       OnOpenQueue = fun () -> dispatch OpenQueue
       OnOpenGuilds = fun () -> dispatch OpenGuilds
+      OnOpenGuild = fun handle -> dispatch(OpenGuild handle)
+      OnCreateGuild = fun () -> dispatch(GuildFormOpened GuildFormDialog.Create)
       OnOpenViewer =
         fun () -> dispatch(OpenRepo props.Session.Session.User.Handle)
     }
 
   let explorerKey(current: Model) =
+    let joinedKey =
+      current.JoinedGuilds
+      |> List.map(fun g -> $"{g.Handle}:{g.MissedCommits}")
+      |> String.concat ";"
+
+    let mutedKey = mutedGuilds current |> Set.toList |> String.concat ";"
+
     LogKinds.wire(EditorState.selectedRef current.Frame),
     current.Saved,
     current.Queue,
-    current.GuildCount
+    current.GuildCount,
+    joinedKey,
+    mutedKey
 
   let desktopExplorer =
     rebuildOn(
@@ -1491,16 +1701,67 @@ let view(args: ViewArgs<'env>) : Control =
       .Child
       args.Runtime.PaletteHost
 
+  let noticeBanner =
+    Border()
+      .Name("EditorGuildNotice")
+      .Classes(Theme.name Theme.SurfaceBack, Theme.name Theme.Hairline)
+      .BorderThickness(Thickness(0.0, 0.0, 0.0, 1.0))
+      .Padding(Thickness(12.0, 6.0))
+      .IsVisible(
+        model
+        |> Observable.map _.GuildNotice.IsSome
+        |> Observable.distinctUntilChanged
+      )
+      .Child(
+        DockPanel()
+          .LastChildFill(true)
+          .Children(
+            Button()
+              .Name("EditorGuildNoticeDismiss")
+              .Classes(Theme.name Theme.GhostButton)
+              .Padding(Thickness(4.0, 0.0))
+              .Content(TextBlock().Text("×"))
+              .OnClickHandler(fun _ _ -> dispatch GuildNoticeDismissed)
+              .DockRight(),
+            TextBlock()
+              .Classes(Theme.name Theme.Mono, Theme.name Theme.FgAccent)
+              .FontSize(12.0)
+              .TextWrapping(TextWrapping.Wrap)
+              .VerticalAlignment(VerticalAlignment.Center)
+              .Text(
+                model
+                |> Observable.map(fun current ->
+                  current.GuildNotice |> Option.defaultValue "")
+                |> Observable.distinctUntilChanged
+              )
+          )
+      )
+
   contentArea.Children(content.Row(0), spacer.Row(1), flyout, dim, panel)
   |> ignore
 
   let editor =
-    Grid(RowDefinitions = RowDefinitions "Auto,*")
+    Grid(RowDefinitions = RowDefinitions "Auto,Auto,*")
       .Children(
         tabArea.Row(0),
-        contentArea.Row(1),
-        paletteOverlay.Row(0).RowSpan(2)
+        noticeBanner.Row(1),
+        contentArea.Row(2),
+        paletteOverlay.Row(0).RowSpan(3)
       )
+
+  let activeGuildOf(current: Model) : StatusBar.ActiveGuild option =
+    EditorState.activeTab current.Frame
+    |> TabId.guildHandle
+    |> Option.map(fun handle ->
+      let key = handle.ToLowerInvariant()
+      let snapshot = current.Guilds |> Map.tryFind key
+
+      {
+        Handle = handle
+        IsPaused = snapshot |> Option.exists _.IsPaused
+        IsMuted = snapshot |> Option.exists _.IsMuted
+        CanModerate = current.GuildModerated.Contains key
+      })
 
   let status =
     rebuildOn(
@@ -1512,7 +1773,8 @@ let view(args: ViewArgs<'env>) : Control =
         |> Option.defaultValue 0L,
         current.History.NewCount,
         minuteBucket current.Now,
-        bandIndex current.Band),
+        bandIndex current.Band,
+        activeGuildOf current),
       (fun current ->
         StatusBar.view {
           Ref = EditorState.selectedRef current.Frame
@@ -1522,6 +1784,7 @@ let view(args: ViewArgs<'env>) : Control =
           Now = current.Now
           NewCount = current.History.NewCount
           Band = current.Band
+          ActiveGuild = activeGuildOf current
         })
     )
 
@@ -1541,6 +1804,51 @@ let view(args: ViewArgs<'env>) : Control =
     Grid(ColumnDefinitions = ColumnDefinitions("*,Auto"))
       .Children(statusBar.Column(0), defaultLayoutButton.Column(1))
 
+  let guildFormLayer =
+    (DialogChrome.layerOf {
+      Choice =
+        model
+        |> Observable.map(fun current ->
+          current.GuildFormOpen |> ValueOption.ofOption)
+        |> Observable.distinctUntilChanged
+      Content =
+        fun mode ->
+          GuildFormDialog.Page {
+            Env = props.Env
+            Session = props.Session
+            Mode = mode
+            OnSaved = fun guild -> dispatch(GuildFormSaved(mode, guild))
+            OnPending = fun message -> dispatch(GuildFormPending(mode, message))
+            Close = fun () -> dispatch GuildFormClosed
+          }
+      Scrim = true
+      OnScrimClick = ValueSome(fun () -> dispatch GuildFormClosed)
+      Place = DialogChrome.Center
+    })
+      .RowSpan(2)
+      .ColumnSpan(3)
+
+  let guildReportLayer =
+    (DialogChrome.layerOf {
+      Choice =
+        model
+        |> Observable.map(fun current ->
+          current.GuildReportOpen |> ValueOption.ofOption)
+        |> Observable.distinctUntilChanged
+      Content =
+        fun handle ->
+          GuildReportDialog.Page {
+            Env = props.Env
+            Session = props.Session
+            Handle = handle
+            Close = fun () -> dispatch GuildReportClosed
+          }
+      Scrim = true
+      OnScrimClick = ValueSome(fun () -> dispatch GuildReportClosed)
+      Place = DialogChrome.Center
+    })
+      .RowSpan(2)
+      .ColumnSpan(3)
 
   Grid(
     RowDefinitions = RowDefinitions "*,Auto",
@@ -1551,7 +1859,9 @@ let view(args: ViewArgs<'env>) : Control =
       activityControl.Column(0),
       sidebar.Column(1),
       editor.Column(2),
-      statusRow.Row(1).ColumnSpan(3)
+      statusRow.Row(1).ColumnSpan(3),
+      guildFormLayer,
+      guildReportLayer
     )
     .OnSizeChangedHandler(fun sender _ ->
       WidthBand.ofWidth sender.Bounds.Width |> WidthChanged |> dispatch)
@@ -1580,14 +1890,20 @@ type EditorMount
   interface IDisposable with
     member _.Dispose() = dispose()
 
-let private programFor
+let programFor
   (args: ProgramArgs<'env>, external: IObservable<Msg>, onModel: Model -> unit)
   : Program<unit, Model, Msg, Control> =
   Program.mkProgram
     (fun () ->
       let model, cmd =
         initial(args.Props, HistoryTab.State.snapshot HistoryTab.State.initial),
-        Cmd.OfAsync.perform readQueue args.Props QueueFetched
+        Cmd.batch [
+          Cmd.OfAsync.perform readQueue args.Props QueueFetched
+          Cmd.OfAsync.perform
+            readJoinedGuilds
+            (args.Props, args.Props.Session.KeyFile)
+            JoinedGuildsFetched
+        ]
 
       onModel model
       model, cmd)
@@ -1641,6 +1957,7 @@ let mountFor(dispatcher: IDispatcher, props: Props<'env>) : EditorMount =
     new System.Reactive.Subjects.Subject<string * GuildTab.Snapshot>()
 
   let guildRefresh = new System.Reactive.Subjects.Subject<string>()
+  let guildNotices = new System.Reactive.Subjects.Subject<string * string>()
   let remoteOpens = new System.Reactive.Subjects.Subject<ChatTarget>()
 
   let remoteSnapshots =
@@ -1729,7 +2046,7 @@ let mountFor(dispatcher: IDispatcher, props: Props<'env>) : EditorMount =
           |> TabId.guildHandle
           |> Option.bind(fun handle ->
             model.Guilds
-            |> Map.tryFind handle
+            |> Map.tryFind(handle.ToLowerInvariant())
             |> Option.filter(fun guild -> not guild.IsPaused)
             |> Option.map(fun _ -> handle)))
         |> ValueOption.ofOption
@@ -1885,6 +2202,10 @@ let mountFor(dispatcher: IDispatcher, props: Props<'env>) : EditorMount =
             Session = props.Session
             OnOpenRepo = fun handle -> repoOpens.OnNext handle
             OnOpenGuild = fun handle -> commandPath.OnNext(OpenGuild handle)
+            OnOpenGuilds = fun () -> commandPath.OnNext OpenGuilds
+            OnNewGuild =
+              fun () ->
+                commandPath.OnNext(GuildFormOpened GuildFormDialog.Create)
             OnOpenCommit =
               fun commitId -> commandPath.OnNext(OpenThreadById commitId)
             OnOpenOrg = ignore
@@ -2088,6 +2409,11 @@ let mountFor(dispatcher: IDispatcher, props: Props<'env>) : EditorMount =
             Now = props.Now
             OnOpenGuild = fun handle -> commandPath.OnNext(OpenGuild handle)
             OnCount = fun total -> guildCounts.OnNext total
+            OnCreateGuild =
+              fun () ->
+                commandPath.OnNext(GuildFormOpened GuildFormDialog.Create)
+            OnChanged = fun () -> commandPath.OnNext JoinedGuildsRefresh
+            OnGuilds = fun rows -> commandPath.OnNext(GuildsObserved rows)
           }
         )
 
@@ -2110,8 +2436,32 @@ let mountFor(dispatcher: IDispatcher, props: Props<'env>) : EditorMount =
             Now = props.Now
             Refresh =
               guildRefresh
-              |> Observable.filter(fun target -> target = handle)
+              |> Observable.filter(fun target ->
+                String.Equals(
+                  target,
+                  handle,
+                  StringComparison.OrdinalIgnoreCase
+                ))
               |> Observable.map(fun _ -> ())
+            JoinedGuilds = {
+              ReadFrom =
+                fun target ->
+                  current.Value
+                  |> Option.bind(fun model ->
+                    GuildBoard.readFrom(model.JoinedGuilds, target))
+              ClearMissed =
+                fun target -> commandPath.OnNext(GuildMissedCleared target)
+              Refresh = fun () -> commandPath.OnNext JoinedGuildsRefresh
+            }
+            Notice =
+              guildNotices
+              |> Observable.filter(fun (target, _) ->
+                String.Equals(
+                  target,
+                  handle,
+                  StringComparison.OrdinalIgnoreCase
+                ))
+              |> Observable.map(fun (_, message) -> Some message)
             OnSnapshot = fun snapshot -> guildSnapshots.OnNext(handle, snapshot)
             OnOpenThread = fun commit -> opens.OnNext commit
             OnReply = fun commit -> replies.OnNext commit
@@ -2120,6 +2470,16 @@ let mountFor(dispatcher: IDispatcher, props: Props<'env>) : EditorMount =
             OnShared = fun user -> remoteOpens.OnNext(Partner user)
             OnOpenGuild = fun next -> commandPath.OnNext(OpenGuild next)
             OnStage = fun target -> commandPath.OnNext(StageGuild target)
+            OnEditGuild =
+              fun guild ->
+                commandPath.OnNext(GuildFormOpened(GuildFormDialog.Edit guild))
+            OnClaimGuild =
+              fun target ->
+                commandPath.OnNext(
+                  GuildFormOpened(GuildFormDialog.Claim target)
+                )
+            OnReportGuild =
+              fun target -> commandPath.OnNext(GuildReportOpened target)
           }
         )
 
@@ -2285,6 +2645,8 @@ let mountFor(dispatcher: IDispatcher, props: Props<'env>) : EditorMount =
     CloseGuildTab = closeGuildTab
     GuildTabs = guildTabs
     RefreshGuild = fun handle -> guildRefresh.OnNext handle
+    SendGuildNotice =
+      fun (handle, message) -> guildNotices.OnNext(handle, message)
     OpenRemote = openRemote
     CloseRemote = closeRemote
     Remotes = remotes
@@ -2409,6 +2771,8 @@ let mountFor(dispatcher: IDispatcher, props: Props<'env>) : EditorMount =
       guildSnapshots.Dispose()
       guildRefresh.OnCompleted()
       guildRefresh.Dispose()
+      guildNotices.OnCompleted()
+      guildNotices.Dispose()
       paletteClose.OnCompleted()
       paletteClose.Dispose()
       paletteRefs.OnCompleted()
@@ -2456,14 +2820,22 @@ let mountFor(dispatcher: IDispatcher, props: Props<'env>) : EditorMount =
         if not model.PaletteOpen then
           commandPath.OnNext PaletteToggled
       | Escape ->
-        if model.PaletteOpen then
+        if model.GuildReportOpen.IsSome then
+          commandPath.OnNext GuildReportClosed
+        elif model.GuildFormOpen.IsSome then
+          commandPath.OnNext GuildFormClosed
+        elif model.PaletteOpen then
           commandPath.OnNext PaletteClosed
         elif model.Panel.Open then
           commandPath.OnNext PanelClosed
     | None -> ()
 
   let overlayOpen() =
-    current.Value |> Option.exists(fun model -> model.PaletteOpen)
+    current.Value
+    |> Option.exists(fun model ->
+      model.PaletteOpen
+      || model.GuildFormOpen.IsSome
+      || model.GuildReportOpen.IsSome)
 
   new EditorMount(
     root,

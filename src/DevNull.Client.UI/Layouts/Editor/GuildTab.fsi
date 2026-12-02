@@ -16,7 +16,6 @@ open DevNull.Client.TranslationCache
 open DevNull.Client.UiClock
 open DevNull.Client.UserSettingsStore
 open DevNull.Client.AttachmentSources
-open DevNull.Client.Env
 open MVUish.Avalonia
 
 /// What the frame reads from one guild board tab: the guild row the
@@ -26,12 +25,14 @@ open MVUish.Avalonia
 [<Struct>]
 type Snapshot = {
   Guild: Guild option
+  CanModerate: bool
   FetchedAt: DateTimeOffset option
 }
 
 /// What one guild board tab needs from the frame: the signed workers,
 /// the session, the guild's handle, the zone the times show in, the
-/// clock, the refresh inlet a post fires, and the frame's sinks.
+/// clock, the refresh inlet a post fires, the joined-guilds hooks, the
+/// notice stream for pending reviews, and the frame's sinks.
 type Props<'env
   when 'env :> IProvideClock
   and 'env :> IProvideNonceSource
@@ -53,6 +54,9 @@ type Props<'env
   Zone: Zone
   Now: unit -> DateTimeOffset
   Refresh: IObservable<unit>
+  JoinedGuilds: DevNull.Client.GuildBoard.JoinedGuildHooks
+  /// Pending-review notices routed from the frame's guild form modal.
+  Notice: IObservable<string option>
   OnSnapshot: Snapshot -> unit
   OnOpenThread: Commit -> unit
   OnReply: Commit -> unit
@@ -66,24 +70,55 @@ type Props<'env
   /// The stage button: the frame opens the terminal aimed at this
   /// guild.
   OnStage: string -> unit
+  /// Opens the guild edit modal for this guild.
+  OnEditGuild: Guild -> unit
+  /// Opens the guild claim modal for this paused guild.
+  OnClaimGuild: string -> unit
+  /// Opens the guild report modal for this guild.
+  OnReportGuild: string -> unit
 }
 
 /// The board tab's state logic, exported so the update stays testable
 /// without a running page.
 module State =
 
+  /// The collapsible inline members panel state: visibility, loaded
+  /// members ordered with the moderator first, paging cursor, and
+  /// handles whose follow toggle is in flight.
+  type MembersState = {
+    Open: bool
+    Items: User list
+    ModeratorId: string option
+    CurrentPage: int
+    LastPage: int
+    Total: int
+    Loading: bool
+    Error: string option
+    FollowBusy: Set<string>
+  }
+
   /// The tab's state: the shared board window, the card actions, the
-  /// clock, the last fetch, and the card failure line.
+  /// clock, the last fetch, read tracking, write busy flags, inline
+  /// notices and errors, and the collapsible members panel.
   type Model = {
     Board: DevNull.Client.GuildBoard.BoardState
     Cards: EditorCards.State
     Now: DateTimeOffset
     FetchedAt: DateTimeOffset option
     Error: DevNull.Client.Errors.AppError option
+    ReadFrom: DateTimeOffset option
+    MarkedRead: bool
+    MembershipBusy: bool
+    MuteBusy: bool
+    PinBusy: string option
+    ActionError: string option
+    Notice: string option
+    Members: MembersState
   }
 
-  /// The tab's messages: the board pages, the refresh inlet, the
-  /// clock, the card open intent, and the card actions.
+  /// The tab's messages: board pages, read marking, membership and
+  /// mute toggles, inline members panel, moderator pins, notices,
+  /// clock, and card actions.
   type Msg =
     | BoardLoad
     | BoardMore
@@ -93,6 +128,29 @@ module State =
         DevNull.Client.Core.ApiTypes.GuildBoard,
         DevNull.Client.Errors.AppError
        >
+    | MarkReadDone of Result<unit, DevNull.Client.Errors.AppError>
+    | JoinToggled
+    | JoinDone of joining: bool * Result<unit, DevNull.Client.Errors.AppError>
+    | MuteToggled
+    | MuteDone of muting: bool * Result<unit, DevNull.Client.Errors.AppError>
+    | MembersToggled
+    | MembersClosed
+    | MembersMore
+    | MembersArrived of
+      page: int *
+      Result<GuildMembersPage, DevNull.Client.Errors.AppError>
+    | MemberFollowToggled of User
+    | MemberFollowDone of
+      handle: string *
+      following: bool *
+      Result<unit, DevNull.Client.Errors.AppError>
+    | BoardPinToggled of commit: Commit * pinning: bool
+    | BoardPinDone of
+      commit: Commit *
+      pinning: bool *
+      Result<unit, DevNull.Client.Errors.AppError>
+    | NoticeChanged of string option
+    | NoticeDismissed
     | RefreshRequested
     | Opened of Commit
     | CardMsg of EditorCards.Msg
@@ -107,12 +165,13 @@ module State =
   /// Applies one message.
   val update: props: Props<'env> * msg: Msg * model: Model -> Model * Cmd<Msg>
 
-  /// The tab's inlets from outside: the shared clock and the frame's
-  /// refresh inlet.
+  /// The tab's inlets from outside: the shared clock, the frame's
+  /// refresh inlet, and pending-review notices.
   val subscribe: props: Props<'env> * model: Model -> Sub<Msg>
 
-/// The tab's view: the compact identity head over the virtualized
-/// board, the pinned commit leading with its marker.
+/// The tab's view: the compact identity head, inline collapsible
+/// members panel, and virtualized board with unseen divider, reply
+/// parent context, and moderator pin controls.
 val view:
   props: Props<'env> *
   model: IObservable<State.Model> *

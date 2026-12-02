@@ -164,4 +164,60 @@ let tests =
          |> EditorTab.title)
         "Trending"
         "the pinned title stayed")
+
+    testCase "syncGuildDirty updates background guild tabs and clears active"
+    <| fun () ->
+      let rustId = TabId.guild "rust"
+      let zigId = TabId.guild "zig"
+
+      let opened =
+        EditorState.openTab(
+          EditorTab.guild(zigId, "zig"),
+          EditorState.openTab(
+            EditorTab.guild(rustId, "rust"),
+            EditorState.initial Following
+          )
+        )
+
+      let joined: JoinedGuild list = [
+        {
+          Handle = "RUST"
+          Name = "Rust"
+          Emoji = "🦀"
+          IconUrl = None
+          MissedCommits = 4
+          ReadFrom = System.DateTimeOffset.UtcNow
+          HtmlUrl = "https://dev-null.sh/guilds/rust"
+        }
+        {
+          Handle = "zig"
+          Name = "Zig"
+          Emoji = "⚡"
+          IconUrl = None
+          MissedCommits = 7
+          ReadFrom = System.DateTimeOffset.UtcNow
+          HtmlUrl = "https://dev-null.sh/guilds/zig"
+        }
+      ]
+
+      let synced = EditorState.syncGuildDirty(joined, opened)
+
+      let dirtyOf id s =
+        EditorState.tabs s
+        |> List.find(fun tab -> EditorTab.id tab = id)
+        |> EditorTab.dirty
+
+      Expect.equal
+        (dirtyOf rustId synced)
+        4
+        "background guild tab did not pick up missed count"
+
+      Expect.equal (dirtyOf zigId synced) 0 "active guild tab should stay zero"
+
+      let cleared = EditorState.clearGuildDirty("RUST", synced)
+
+      Expect.equal
+        (dirtyOf rustId cleared)
+        0
+        "clearGuildDirty did not zero matched guild tab"
   ]

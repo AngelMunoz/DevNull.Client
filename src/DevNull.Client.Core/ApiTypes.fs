@@ -1584,7 +1584,10 @@ let guildSummaryDecoder
   : Result<GuildSummary, JDeck.DecodeError> = decode {
   let! handle = Required.Property.get ("handle", Required.string) element
   let! name = Required.Property.get ("name", Required.string) element
-  let! emoji = Required.Property.get ("emoji", Required.string) element
+
+  let! emoji =
+    Optional.Property.get ("emoji", Optional.string) element
+    |> Result.map(Option.flatten >> Option.defaultValue "")
 
   let! iconUrl =
     Optional.Property.get ("icon_url", Optional.string) element
@@ -1598,13 +1601,23 @@ let guildSummaryDecoder
   }
 }
 
-// The guilds one body's hashtags name: an object keyed by the
-// lowercase handle the hashtag lowercases to, never null — an empty
-// object is the empty map.
+// The guilds one body's hashtags name, keyed by lowercase handle.
+// Empty sets arrive as an empty array, an empty object, or null;
+// unreadable values yield an empty map rather than failing the
+// enclosing commit, message, poll, preview, or scheduled item.
 let guildMentionsDecoder
   (element: JsonElement)
   : Result<Map<string, GuildSummary>, JDeck.DecodeError> =
-  JDeck.Decode.Decode.map (fun _ -> guildSummaryDecoder) element
+  match element.ValueKind with
+  | JsonValueKind.Object ->
+    element.EnumerateObject()
+    |> Seq.choose(fun property ->
+      match guildSummaryDecoder property.Value with
+      | Ok summary -> Some(property.Name, summary)
+      | Error _ -> None)
+    |> Map.ofSeq
+    |> Ok
+  | _ -> Ok Map.empty
 
 let translatedBodyDecoder(element: JsonElement) = decode {
   let! bodySegments =
@@ -2352,12 +2365,9 @@ and replyPreviewDecoder
 and commitNodeDecoder
   (element: JsonElement)
   : Result<CommitNode, JDeck.DecodeError> =
-  JDeck.Decode.Decode.oneOf
-    [
-      fun el -> commitDecoder el |> Result.map LiveCommit
-      fun el -> tombstoneDecoder el |> Result.map Tombstone
-    ]
-    element
+  match Optional.Property.get ("deleted_at", Optional.string) element with
+  | Ok(Some(Some _)) -> tombstoneDecoder element |> Result.map Tombstone
+  | _ -> commitDecoder element |> Result.map LiveCommit
 
 let pageLinksDecoder(element: JsonElement) = decode {
   let! first =

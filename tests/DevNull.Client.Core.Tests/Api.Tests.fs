@@ -5013,4 +5013,153 @@ let guildApiTests =
         | _ -> failtest "expected live commits"
       | Error error -> failtestf "%A" error
     }
+
+    testCase
+      "guild_mentions tolerates empty array, null, and malformed entries across commits"
+      (fun () ->
+        let withArray =
+          commitJson.Replace(
+            "\"status\":\"approved\"",
+            "\"status\":\"approved\",\"deleted_at\":null,\"guild_mentions\":[]"
+          )
+
+        let withNull =
+          commitJson.Replace(
+            "\"status\":\"approved\"",
+            "\"status\":\"approved\",\"deleted_at\":null,\"guild_mentions\":null"
+          )
+
+        let withPartial =
+          commitJson.Replace(
+            "\"status\":\"approved\"",
+            "\"status\":\"approved\",\"guild_mentions\":{\"rust\":{\"handle\":\"rust\",\"name\":\"Rustaceans\",\"emoji\":\"🦀\",\"icon_url\":null},\"broken\":{\"handle\":123}}"
+          )
+
+        match
+          CommitNode.decodePage(
+            pageOf(withArray + "," + withNull + "," + withPartial)
+          )
+        with
+        | Ok page ->
+          let maps =
+            page.Items
+            |> List.map(function
+              | LiveCommit commit -> commit.GuildMentions
+              | Tombstone _ -> failtest "expected live commits")
+
+          Expect.equal
+            [
+              Map.empty
+              Map.empty
+              Map.ofList [
+                "rust",
+                {
+                  Handle = "rust"
+                  Name = "Rustaceans"
+                  Emoji = "🦀"
+                  IconUrl = None
+                }
+              ]
+            ]
+            maps
+            "empty array, null, and partial object"
+        | Error failure -> failtestf "%A" failure)
+
+    testCase
+      "commitNodeDecoder preserves live commit decode errors instead of falling through to tombstone"
+      (fun () ->
+        let brokenLive =
+          commitJson
+            .Replace("\"short_hash\":\"b8b9c0d\",", "")
+            .Replace(
+              "\"status\":\"approved\"",
+              "\"status\":\"approved\",\"deleted_at\":null"
+            )
+
+        match CommitNode.decodePage(pageOf brokenLive) with
+        | Error failure ->
+          Expect.stringContains
+            failure.Message
+            "short_hash"
+            "reports the missing live-commit field, not deleted_at null"
+        | Ok _ -> failtest "expected decode failure")
+
+    testCase
+      "remotes inbox, polls, translations, previews, and scheduled commits tolerate empty array guild_mentions"
+      (fun () ->
+        let inboxJson =
+          """{"data":[{"id":"conv-1","kind":"direct","name":null,"partner":{"id":"u-2","handle":"bob","name":"Bob"},"members":null,"last_message":{"id":10,"user_id":"u-2","client_id":"c-1","body":"hi","body_segments":[{"type":"text","text":"hi"}],"mentions":[],"reply_to_id":null,"reply_to":null,"event":null,"subject_id":null,"pinned_at":null,"created_at":"2026-11-18T10:00:00Z","guild_mentions":[]},"last_message_at":"2026-11-18T10:00:00Z","ahead":0,"last_incoming_message_id":10,"last_incoming_sender":"bob","partner_read_through_id":10,"partner_read_at":null,"is_archived":false,"pinned_at":null,"muted_until_at":null}],"has_more":false,"unread_count":0,"requests_count":0}"""
+
+        match Inbox.decode inboxJson with
+        | Ok inbox ->
+          match inbox.Conversations with
+          | [ conv ] ->
+            match conv.LastMessage with
+            | Some msg ->
+              Expect.equal Map.empty msg.GuildMentions "message empty array"
+            | None -> failtest "expected last message"
+          | _ -> failtest "expected one conversation"
+        | Error failure -> failtestf "inbox decode failed: %A" failure
+
+        let pollWithEmptyArray =
+          richCommitJson.Replace(
+            "\"percentage\":67}",
+            "\"percentage\":67,\"guild_mentions\":[]}"
+          )
+
+        match CommitNode.decodePage(pageOf pollWithEmptyArray) with
+        | Ok page ->
+          match page.Items with
+          | [ LiveCommit { Poll = Some poll } ] ->
+            Expect.equal
+              Map.empty
+              (poll.Options |> List.exactlyOne).GuildMentions
+              "poll option empty array"
+          | _ -> failtest "expected poll commit"
+        | Error failure -> failtestf "poll decode failed: %A" failure
+
+        let translatedWithEmptyArray =
+          commitJson.Replace(
+            "\"status\":\"approved\"",
+            "\"status\":\"approved\",\"translation\":{\"language\":\"en\",\"source_language\":\"de\",\"source_name\":\"German\",\"available\":true,\"translated\":{\"body_segments\":[{\"type\":\"text\",\"text\":\"Hello\"}],\"preview_segments\":null,\"guild_mentions\":[]}}"
+          )
+
+        match CommitNode.decodePage(pageOf translatedWithEmptyArray) with
+        | Ok {
+               Items = [ LiveCommit {
+                                      Translation = Some {
+                                                           Translated = Some translated
+                                                         }
+                                    } ]
+             } ->
+          Expect.equal
+            Map.empty
+            translated.GuildMentions
+            "translation empty array"
+        | other -> failtestf "translation decode failed: %A" other
+
+        let previewWithEmptyArray =
+          """{"data":{"body":"Hello","body_segments":[],"preview_segments":null,"mentions":[],"guild_mentions":[]}}"""
+
+        match CommitPreview.decode previewWithEmptyArray with
+        | Ok preview ->
+          Expect.equal Map.empty preview.GuildMentions "preview empty array"
+        | Error failure -> failtestf "preview decode failed: %A" failure
+
+        let scheduledWaiting =
+          """{"data":{"id":"sched-1","body":"Later","body_segments":[{"type":"text","text":"Later"}],"preview_segments":null,"poll_options":null,"image_count":0,"scheduled_at":"2026-12-01T10:00:00Z","submitted_at":null,"status":"scheduled","guild_mentions":[]}}"""
+
+        match ScheduledCommits.decode scheduledWaiting with
+        | Ok item ->
+          Expect.equal Map.empty item.GuildMentions "scheduled empty array"
+        | Error failure -> failtestf "scheduled decode failed: %A" failure
+
+        let scheduledSubmitted =
+          """{"data":{"id":"sched-2","body":null,"body_segments":[],"preview_segments":null,"poll_options":null,"image_count":0,"scheduled_at":"2026-12-01T10:00:00Z","submitted_at":"2026-12-01T10:00:05Z","status":"approved"}}"""
+
+        match ScheduledCommits.decode scheduledSubmitted with
+        | Ok item ->
+          Expect.isNone item.Body "submitted body is null"
+          Expect.equal Map.empty item.GuildMentions "submitted omits mentions"
+        | Error failure -> failtestf "submitted decode failed: %A" failure)
   ]

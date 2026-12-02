@@ -4,6 +4,8 @@ open Avalonia.Controls
 open DevNull.Client.Core.Capabilities
 open DevNull.Client.Core.Http
 open DevNull.Client.Env
+open DevNull.Client.ImageCache
+open DevNull.Client.Profiles
 open DevNull.Client.Stores
 open DevNull.Client.UiClock
 open Navs
@@ -17,6 +19,9 @@ type Props<'env
   and 'env :> IProvideHttp
   and 'env :> IProvideDispatcher
   and 'env :> IProvideUiClock
+  and 'env :> IProvideImageCache
+  and 'env :> IProvideProfiles
+  and 'env :> IProvideBrowser
   and 'env :> IProvideLogging> = {
   Env: 'env
   Session: SignedInSession
@@ -33,6 +38,9 @@ type Page<'env
   and 'env :> IProvideHttp
   and 'env :> IProvideDispatcher
   and 'env :> IProvideUiClock
+  and 'env :> IProvideImageCache
+  and 'env :> IProvideProfiles
+  and 'env :> IProvideBrowser
   and 'env :> IProvideLogging> =
   new: props: Props<'env> -> Page<'env>
   inherit UserControl

@@ -8,6 +8,7 @@ module DevNull.Client.UI.Tests.GuildMentionsTests
 
 open System
 open Avalonia.Controls
+open Avalonia.VisualTree
 open Expecto
 
 open DevNull.Client.Core.Http
@@ -176,6 +177,142 @@ let tests =
 
         let! deleted = seesVisible(window, "replying to [deleted]")
         Expect.isTrue deleted "the deleted reply context never rendered"
+
+        do! onUiAsync(fun () -> window.Close())
+      })
+
+    testCaseAsync
+      "a poll option guild mention renders its chip and opens the board"
+      (async {
+        let api = guildMentionPollApi()
+        let! window = startShell(signedInStore(), api :> IHttp)
+
+        let! logShown = showsText(window, "The Octocat")
+        Expect.isTrue logShown "the log never rendered"
+
+        let! chip =
+          waitForAsync(
+            5000,
+            (fun () -> controlByName(window, "GuildMention")),
+            (fun control ->
+              control
+              |> Option.map(fun button ->
+                button :? Button
+                && effectiveVisible button
+                && hasText(button, "Rustaceans"))
+              |> Option.defaultValue false)
+          )
+
+        Expect.isTrue chip "the poll option guild chip never rendered"
+
+        do! clickNamed(window, "GuildMention")
+
+        let! boardShown = seesVisible(window, "Bulletin board · Latest commits")
+        Expect.isTrue boardShown "the guild board never opened"
+
+        let boardAsked =
+          api.Requests
+          |> List.exists(fun req ->
+            req.Method = "GET" && req.Target.StartsWith "/api/v1/guilds/rust")
+
+        Expect.isTrue boardAsked "the board read never went out"
+
+        do! onUiAsync(fun () -> window.Close())
+      })
+
+    testCaseAsync
+      "a scheduled commit guild mention renders its chip and opens the board"
+      (async {
+        let api = guildMentionScheduledApi()
+        let! window = startShell(signedInStore(), api :> IHttp)
+
+        let! logShown = showsText(window, "The Octocat")
+        Expect.isTrue logShown "the log never rendered"
+
+        let! scheduleButton =
+          waitForAsync(
+            5000,
+            (fun () -> controlByName(window, "ScheduleButton")),
+            Option.isSome
+          )
+
+        Expect.isTrue scheduleButton "the schedule button never appeared"
+
+        do! clickNamed(window, "ScheduleButton")
+
+        let! queueLink =
+          waitForAsync(
+            5000,
+            (fun () -> controlByName(window, "ScheduledCommitsLink")),
+            (fun control ->
+              control
+              |> Option.map effectiveVisible
+              |> Option.defaultValue false)
+          )
+
+        Expect.isTrue queueLink "the scheduled commits link never appeared"
+
+        do! clickNamed(window, "ScheduledCommitsLink")
+
+        let! chip =
+          waitForAsync(
+            5000,
+            (fun () -> controlByName(window, "GuildMention")),
+            (fun control ->
+              control
+              |> Option.map(fun button ->
+                button :? Button
+                && effectiveVisible button
+                && hasText(button, "Rustaceans"))
+              |> Option.defaultValue false)
+          )
+
+        Expect.isTrue chip "the scheduled commit guild chip never rendered"
+
+        do! clickNamed(window, "GuildMention")
+
+        let! boardShown = seesVisible(window, "Bulletin board · Latest commits")
+        Expect.isTrue boardShown "the guild board never opened"
+
+        let boardAsked =
+          api.Requests
+          |> List.exists(fun req ->
+            req.Method = "GET" && req.Target.StartsWith "/api/v1/guilds/rust")
+
+        Expect.isTrue boardAsked "the board read never went out"
+
+        do! onUiAsync(fun () -> window.Close())
+      })
+
+    testCaseAsync
+      "a guild mention with an icon_url renders an Image inside the chip"
+      (async {
+        let api = guildMentionIconApi()
+        let! window = startShell(signedInStore(), api :> IHttp)
+
+        let! logShown = showsText(window, "The Octocat")
+        Expect.isTrue logShown "the log never rendered"
+
+        let! iconRendered =
+          waitForAsync(
+            5000,
+            (fun () -> controlByName(window, "GuildMention")),
+            (fun control ->
+              control
+              |> Option.map(fun button ->
+                button :? Button
+                && effectiveVisible button
+                && (button.GetVisualDescendants()
+                    |> Seq.exists(fun visual ->
+                      match visual with
+                      | :? Image as image -> image.Source <> null
+                      | _ -> false)))
+              |> Option.defaultValue false)
+          )
+
+        Expect.isTrue
+          iconRendered
+          "the guild mention chip never rendered an Image control"
 
         do! onUiAsync(fun () -> window.Close())
       })

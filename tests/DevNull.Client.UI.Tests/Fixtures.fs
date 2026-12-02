@@ -3047,3 +3047,103 @@ let guildRepliesApi() =
       (match accountAnswer request with
        | ValueSome answer -> answer
        | ValueNone -> ok "{}"))
+
+/// One commit whose open poll carries a guild mention in its first option.
+let guildMentionPollCommitJson =
+  let poll =
+    sprintf
+      """{"id":"018f4c1e-poll-7c3a-9b2d-5e6f7a8b9c0d","closes_at":"%s","is_closed":false,"has_voted":false,"total_votes":null,"options":[{"id":"o1","label":"Pair on #rust","votes_count":null,"voted":false,"percentage":null,"guild_mentions":{"rust":{"handle":"rust","name":"Rustaceans","emoji":"🦀","icon_url":null}}},{"id":"o2","label":"Stay put","votes_count":null,"voted":false,"percentage":null}]}"""
+      (pollClosesAt.ToString("o"))
+
+  commitJson.Replace(
+    "\"status\":\"approved\"",
+    $"\"status\":\"approved\",\"poll\":{poll}"
+  )
+
+/// One log page whose commit carries a poll option guild mention.
+let guildMentionPollLogJson =
+  sprintf
+    "{\"data\":[%s],\"links\":{},\"meta\":{\"per_page\":20,\"next_cursor\":null,\"prev_cursor\":null},\"log\":\"latest\",\"is_ranked\":false,\"new_commits_count\":null,\"suggestions\":[]}"
+    guildMentionPollCommitJson
+
+/// The api of the poll-option guild mention test.
+let guildMentionPollApi() =
+  FakeApi(fun request ->
+    if
+      request.Method = "GET"
+      && request.Target.StartsWith "/api/v1/guilds/rust/members"
+    then
+      ok guildMembersPageJson
+    elif
+      request.Method = "GET" && request.Target.StartsWith "/api/v1/guilds/rust"
+    then
+      ok rustGuildBoardJson
+    elif request.Target = "/api/v1/me/guilds" then
+      ok joinedGuildsJson
+    elif request.Target.StartsWith "/api/v1/log/" then
+      ok guildMentionPollLogJson
+    else
+      (match accountAnswer request with
+       | ValueSome answer -> answer
+       | ValueNone -> ok "{}"))
+
+/// One scheduled queue page whose entry carries a guild mention.
+let guildMentionScheduledListJson =
+  """{"data":[{"id":"018f5a1e-6f8a-7c3a-9b2d-5e6f7a8b9c0e","body":"Shipping to #rust tomorrow.","body_segments":[{"type":"text","text":"Shipping to #rust tomorrow."}],"preview_segments":null,"poll_options":null,"image_count":0,"scheduled_at":"2026-12-20T05:00:00+00:00","submitted_at":null,"status":"scheduled","guild_mentions":{"rust":{"handle":"rust","name":"Rustaceans","emoji":"🦀","icon_url":null}}}],"links":{},"meta":{"current_page":1,"from":1,"last_page":1,"path":"","per_page":20,"to":1,"total":1}}"""
+
+/// The api of the scheduled-commit guild mention test.
+let guildMentionScheduledApi() =
+  FakeApi(fun request ->
+    if request.Target.StartsWith "/api/v1/scheduled-commits" then
+      ok guildMentionScheduledListJson
+    elif
+      request.Method = "GET"
+      && request.Target.StartsWith "/api/v1/guilds/rust/members"
+    then
+      ok guildMembersPageJson
+    elif
+      request.Method = "GET" && request.Target.StartsWith "/api/v1/guilds/rust"
+    then
+      ok rustGuildBoardJson
+    elif request.Target = "/api/v1/me/guilds" then
+      ok joinedGuildsJson
+    elif request.Target.StartsWith "/api/v1/log/" then
+      ok logPageJson
+    else
+      (match accountAnswer request with
+       | ValueSome answer -> answer
+       | ValueNone -> ok "{}"))
+
+/// One commit whose guild mention carries a custom icon URL.
+let guildMentionIconCommitJson =
+  commitJson
+    .Replace("\"body\":\"It was DNS.\"", "\"body\":\"Pairing on #rust.\"")
+    .Replace(
+      "\"body_segments\":[]",
+      "\"body_segments\":[{\"type\":\"text\",\"text\":\"Pairing on #rust.\"}]"
+    )
+    .Replace(
+      "\"status\":\"approved\"",
+      "\"status\":\"approved\",\"guild_mentions\":{\"rust\":{\"handle\":\"rust\",\"name\":\"Rustaceans\",\"emoji\":\"🦀\",\"icon_url\":\"https://dev-null.sh/guild-icons/rust.png\"}}"
+    )
+
+/// One log page whose commit carries a guild mention with a custom icon URL.
+let guildMentionIconLogJson =
+  sprintf
+    "{\"data\":[%s],\"links\":{},\"meta\":{\"per_page\":20,\"next_cursor\":null,\"prev_cursor\":null},\"log\":\"latest\",\"is_ranked\":false,\"new_commits_count\":null,\"suggestions\":[]}"
+    guildMentionIconCommitJson
+
+/// The api of the guild mention icon test: serves valid PNG bytes for the icon URL.
+let guildMentionIconApi() =
+  FakeApi(
+    (fun request ->
+      if request.Target = "/api/v1/me/guilds" then
+        ok joinedGuildsJson
+      elif request.Target.StartsWith "/api/v1/log/" then
+        ok guildMentionIconLogJson
+      else
+        (match accountAnswer request with
+         | ValueSome answer -> answer
+         | ValueNone -> ok "{}")),
+    fun _ -> Ok imageBytes
+  )

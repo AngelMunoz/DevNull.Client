@@ -23,10 +23,20 @@ permissions:
   contents: write
 
 jobs:
-  channel:
-    runs-on: ubuntu-latest
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runs-on: ubuntu-latest
+            rid: linux-x64
+            flatpak_arch: x86_64
+          - runs-on: ubuntu-24.04-arm
+            rid: linux-arm64
+            flatpak_arch: aarch64
+    runs-on: ${{ matrix.runs-on }}
     env:
-      FLATPAK_REPO: ${{ github.workspace }}/channel/repo
+      FLATPAK_REPO: ${{ github.workspace }}/arch-repo
     steps:
       - uses: actions/checkout@v6
 
@@ -55,8 +65,48 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release download "v${VERSION}" \
-            --pattern "DevNull.Client-${VERSION}-linux-x64.tar.gz" \
+            --pattern "DevNull.Client-${VERSION}-${{ matrix.rid }}.tar.gz" \
             --dir artifacts
+
+      - name: Build the flatpak
+        run: |
+          tarball="artifacts/DevNull.Client-${VERSION}-${{ matrix.rid }}.tar.gz"
+          hash="$(sha256sum "$tarball" | cut -d' ' -f1)"
+          .github/flatpak/build.sh "$VERSION" \
+            "https://github.com/${{ github.repository }}/releases/download/v${VERSION}/DevNull.Client-${VERSION}-${{ matrix.rid }}.tar.gz" \
+            "$hash"
+          tar -cf "arch-repo-${{ matrix.flatpak_arch }}.tar" -C "$FLATPAK_REPO" .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flatpak-repo-${{ matrix.flatpak_arch }}
+          path: arch-repo-${{ matrix.flatpak_arch }}.tar
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Resolve the version
+        run: |
+          v="${{ inputs.version || github.event.release.tag_name }}"
+          if [ -z "$v" ]; then
+            echo "No version: dispatch with the version input." >&2
+            exit 1
+          fi
+          echo "VERSION=${v#v}" >> "$GITHUB_ENV"
+
+      - name: Install flatpak and ostree
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak ostree
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: flatpak-repo-*
+          path: arch-tars
+          merge-multiple: true
 
       # The channel's ostree repository lives on the flatpak branch and
       # only there; main never carries it. Each release builds on top
@@ -72,14 +122,33 @@ jobs:
             mkdir -p channel/repo/refs/remotes channel/repo/refs/mirrors channel/repo/tmp
           else
             echo "No channel branch yet; this release starts it."
+            ostree init --repo=channel/repo --mode=archive-z2
           fi
 
-      - name: Build the flatpak
+      # Commit every architecture's exported refs on top of the channel
+      # repository so both x86_64 and aarch64 keep their parent chains
+      # and appstream metadata.
+      - name: Merge architecture builds into the channel repository
         run: |
-          hash="$(sha256sum "artifacts/DevNull.Client-${VERSION}-linux-x64.tar.gz" | cut -d' ' -f1)"
-          .github/flatpak/build.sh "$VERSION" \
-            "https://github.com/${{ github.repository }}/releases/download/v${VERSION}/DevNull.Client-${VERSION}-linux-x64.tar.gz" \
-            "$hash"
+          for arch in x86_64 aarch64; do
+            src="arch-repos/${arch}"
+            mkdir -p "$src"
+            tar -xf "arch-tars/arch-repo-${arch}.tar" -C "$src"
+            while IFS= read -r ref; do
+              if [[ "$ref" == app/* ]]; then
+                flatpak build-commit-from \
+                  --src-repo="$src" \
+                  --no-update-summary \
+                  --update-appstream \
+                  channel/repo "$ref"
+              else
+                flatpak build-commit-from \
+                  --src-repo="$src" \
+                  --no-update-summary \
+                  channel/repo "$ref"
+              fi
+            done < <(ostree refs --repo="$src" | grep -E '^(app|runtime)/')
+          done
 
       # Static deltas are not optional on a plain-HTTPS host: without
       # them every update walks the object list one file at a time.

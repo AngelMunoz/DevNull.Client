@@ -3,7 +3,8 @@
 #
 # Local:  build.sh <tarball>
 #   The tarball's name carries the version
-#   (DevNull.Client-<version>-linux-x64.tar.gz); its hash and file://
+#   (DevNull.Client-<version>-linux-x64.tar.gz or
+#   DevNull.Client-<version>-linux-arm64.tar.gz); its hash and file://
 #   address fill the manifest.
 # CI:     build.sh <version> <url> <sha256>
 #   The manifest embeds the release URL; flatpak-builder downloads it.
@@ -16,7 +17,7 @@ case $# in
   1)
     tarball="$(readlink -f "$1")"
     name="$(basename "$tarball")"
-    version="$(echo "$name" | sed -E 's/^DevNull\.Client-(.+)-linux-x64\.tar\.gz$/\1/')"
+    version="$(echo "$name" | sed -E 's/^DevNull\.Client-(.+)-linux-(x64|arm64)\.tar\.gz$/\1/')"
 
     if [ "$version" = "$name" ]; then
       echo "The tarball name carries no version: $name" >&2
@@ -60,8 +61,14 @@ else
   builder=(flatpak run --filesystem=host --filesystem=/tmp org.flatpak.Builder)
 fi
 
+extra=()
+if [ ! -e /dev/fuse ]; then
+  extra+=(--disable-rofiles-fuse)
+fi
+
 "${builder[@]}" \
   --force-clean \
+  "${extra[@]}" \
   --state-dir="$stage/state" \
   --repo="$repo" \
   --user \

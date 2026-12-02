@@ -114,6 +114,9 @@ jobs:
           - runs-on: ubuntu-latest
             rid: linux-x64
             project: src/DevNull.Client.Linux
+          - runs-on: ubuntu-24.04-arm
+            rid: linux-arm64
+            project: src/DevNull.Client.Linux
           - runs-on: windows-latest
             rid: win-x64
             project: src/DevNull.Client.Windows
@@ -193,7 +196,17 @@ jobs:
   bundle:
     needs: [prepare, build]
     if: needs.prepare.outputs.exists == 'false'
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runs-on: ubuntu-latest
+            rid: linux-x64
+            flatpak_arch: x86_64
+          - runs-on: ubuntu-24.04-arm
+            rid: linux-arm64
+            flatpak_arch: aarch64
+    runs-on: ${{ matrix.runs-on }}
     env:
       FLATPAK_REPO: ${{ github.workspace }}/channel/repo
       VERSION: ${{ needs.prepare.outputs.version }}
@@ -210,7 +223,7 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: bundle-linux-x64
+          name: bundle-${{ matrix.rid }}
           path: artifacts
 
       - name: Fetch the channel repository
@@ -230,17 +243,18 @@ jobs:
           # run, so the bundle builds from the local tarball; the
           # channel workflow rebuilds from the release URL later.
           .github/flatpak/build.sh \
-            "artifacts/DevNull.Client-${VERSION}-linux-x64.tar.gz"
+            "artifacts/DevNull.Client-${VERSION}-${{ matrix.rid }}.tar.gz"
           flatpak build-bundle \
+            --arch="${{ matrix.flatpak_arch }}" \
             --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
             "$FLATPAK_REPO" \
-            "DevNull.Client-${VERSION}-linux-x64.flatpak" \
+            "DevNull.Client-${VERSION}-${{ matrix.rid }}.flatpak" \
             me.tunaxor.devnull.unoffclient stable
 
       - uses: actions/upload-artifact@v4
         with:
-          name: flatpak-bundle
-          path: DevNull.Client-${{ env.VERSION }}-linux-x64.flatpak
+          name: flatpak-bundle-${{ matrix.rid }}
+          path: DevNull.Client-${{ env.VERSION }}-${{ matrix.rid }}.flatpak
 
   release:
     needs: [prepare, build, bundle]

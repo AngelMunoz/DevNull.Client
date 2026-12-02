@@ -29,6 +29,7 @@ type Props<'env
   Env: 'env
   SignedIn: SignedInSession
   OnOpen: Guild -> unit
+  OnChanged: (unit -> unit) voption
   Title: string
 }
 

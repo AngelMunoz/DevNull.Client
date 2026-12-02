@@ -9,6 +9,7 @@ open Avalonia.Layout
 open Avalonia.Media
 open NXUI.Extensions
 open FSharp.Control.Reactive
+open IcedTasks
 open MVUish.Avalonia
 open DevNull.Client
 open DevNull.Client.Components
@@ -19,6 +20,7 @@ open DevNull.Client.Core.Capabilities
 open DevNull.Client.Core.Http
 open DevNull.Client.Env
 open DevNull.Client.Errors
+open DevNull.Client.GuildBoard
 open DevNull.Client.ImageCache
 open DevNull.Client.Icons
 open DevNull.Client.Programs
@@ -35,6 +37,7 @@ type Props<'env
   Env: 'env
   SignedIn: SignedInSession
   OnOpen: Guild -> unit
+  OnChanged: (unit -> unit) voption
   Title: string
 }
 
@@ -79,7 +82,7 @@ module State =
     | MuteDone of handle: string * muting: bool * Result<unit, AppError>
     | Opened of Guild
 
-  let read(env: 'env, signedIn: SignedInSession, ask: Ask) = async {
+  let read(env: 'env, signedIn: SignedInSession, ask: Ask) = asyncEx {
     let! outcome =
       Guilds.list(
         env,
@@ -93,7 +96,7 @@ module State =
     return ask, outcome
   }
 
-  let toggleJoin(env: 'env, signedIn: SignedInSession, guild: Guild) = async {
+  let toggleJoin(env: 'env, signedIn: SignedInSession, guild: Guild) = asyncEx {
     let joining = not guild.IsJoined
 
     let request: Guilds.HandleRequest = {
@@ -110,7 +113,7 @@ module State =
     return guild.Handle, joining, outcome
   }
 
-  let toggleMute(env: 'env, signedIn: SignedInSession, guild: Guild) = async {
+  let toggleMute(env: 'env, signedIn: SignedInSession, guild: Guild) = asyncEx {
     let muting = not guild.IsMuted
 
     let request: Guilds.HandleRequest = {
@@ -240,32 +243,20 @@ module State =
           updateGuild(
             model.Rows,
             handle,
-            fun guild ->
-              let count =
-                if joining then
-                  if guild.IsJoined then
-                    guild.MemberCount
-                  else
-                    guild.MemberCount + 1
-                else if guild.IsJoined then
-                  max 0 (guild.MemberCount - 1)
-                else
-                  guild.MemberCount
-
-              {
-                guild with
-                    IsJoined = joining
-                    IsMuted = if joining then false else guild.IsMuted
-                    MemberCount = count
-              }
+            fun guild -> GuildBoard.applyJoined(guild, joining)
           )
+
+        let notify =
+          props.OnChanged
+          |> ValueOption.map Cmd.ofAction
+          |> ValueOption.defaultValue Cmd.none
 
         {
           model with
               Rows = rows
               Busy = nextBusy
         },
-        Cmd.none
+        notify
       | Error _ -> { model with Busy = nextBusy }, Cmd.none
     | MuteToggled guild ->
       if model.Busy.Contains guild.Handle then
@@ -291,12 +282,17 @@ module State =
             fun guild -> { guild with IsMuted = muting }
           )
 
+        let notify =
+          props.OnChanged
+          |> ValueOption.map Cmd.ofAction
+          |> ValueOption.defaultValue Cmd.none
+
         {
           model with
               Rows = rows
               Busy = nextBusy
         },
-        Cmd.none
+        notify
       | Error _ -> { model with Busy = nextBusy }, Cmd.none
     | Opened guild -> model, Cmd.ofAction(fun () -> props.OnOpen guild)
 
@@ -472,6 +468,11 @@ let view
 
     current.Rows
     |> List.iter(fun guild ->
+      let busy =
+        model
+        |> Observable.map(fun state -> state.Busy.Contains guild.Handle)
+        |> Observable.distinctUntilChanged
+
       grid.Children.Add(
         GuildRow.view {
           Guild = guild
@@ -481,7 +482,7 @@ let view
             ValueSome {
               OnJoinToggle = fun target -> dispatch(State.JoinToggled target)
               OnMuteToggle = fun target -> dispatch(State.MuteToggled target)
-              Busy = current.Busy.Contains guild.Handle
+              Busy = busy
             }
         }
       ))
@@ -491,14 +492,7 @@ let view
   let gridHost =
     ContentControl()
       .Margin(16.0, 0.0, 6.0, 16.0)
-      .Content(
-        PageChrome.rebuildOn(
-          model,
-          (fun current -> current.Rows, current.Busy),
-          cardsGrid
-        )
-        |> _.ToBinding()
-      )
+      .Content(PageChrome.rebuildOn(model, _.Rows, cardsGrid) |> _.ToBinding())
 
   ScrollViewer()
     .Content(

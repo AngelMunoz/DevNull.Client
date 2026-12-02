@@ -8,6 +8,7 @@ open Avalonia.Layout
 open Avalonia.Media
 open NXUI.Extensions
 open FSharp.Control.Reactive
+open IcedTasks
 open MVUish.Avalonia
 open Navs
 open DevNull.Client
@@ -175,7 +176,7 @@ module State =
       }
     )
 
-  let toggleJoin(props: Props<'env>, joining: bool) = async {
+  let toggleJoin(props: Props<'env>, joining: bool) = asyncEx {
     let request: Guilds.HandleRequest = {
       KeyFile = props.Session.KeyFile
       Handle = props.Handle
@@ -190,7 +191,7 @@ module State =
     return joining, outcome
   }
 
-  let toggleMute(props: Props<'env>, muting: bool) = async {
+  let toggleMute(props: Props<'env>, muting: bool) = asyncEx {
     let request: Guilds.HandleRequest = {
       KeyFile = props.Session.KeyFile
       Handle = props.Handle
@@ -215,7 +216,7 @@ module State =
       }
     )
 
-  let fetchMembers(props: Props<'env>, page: int) = async {
+  let fetchMembers(props: Props<'env>, page: int) = asyncEx {
     let! outcome =
       Guilds.members(
         props.Env,
@@ -229,7 +230,7 @@ module State =
     return page, outcome
   }
 
-  let toggleMemberFollow(props: Props<'env>, user: User) = async {
+  let toggleMemberFollow(props: Props<'env>, user: User) = asyncEx {
     let following = user.IsFollowed <> Some true
 
     let request: Users.Request = {
@@ -246,21 +247,22 @@ module State =
     return user.Handle, following, outcome
   }
 
-  let toggleBoardPin(props: Props<'env>, commit: Commit, pinning: bool) = async {
-    let request: Guilds.PinCommitRequest = {
-      KeyFile = props.Session.KeyFile
-      Handle = props.Handle
-      CommitId = commit.Id
+  let toggleBoardPin(props: Props<'env>, commit: Commit, pinning: bool) =
+    asyncEx {
+      let request: Guilds.PinCommitRequest = {
+        KeyFile = props.Session.KeyFile
+        Handle = props.Handle
+        CommitId = commit.Id
+      }
+
+      let! outcome =
+        if pinning then
+          Guilds.pinCommit(props.Env, request)
+        else
+          Guilds.unpinCommit(props.Env, request)
+
+      return commit, pinning, outcome
     }
-
-    let! outcome =
-      if pinning then
-        Guilds.pinCommit(props.Env, request)
-      else
-        Guilds.unpinCommit(props.Env, request)
-
-    return commit, pinning, outcome
-  }
 
   let init (props: Props<'env>) () : Model * Cmd<Msg> =
     {
@@ -416,7 +418,7 @@ module State =
             MuteBusy = false
             ActionError = None
       },
-      Cmd.none
+      Cmd.ofAction props.JoinedGuilds.Refresh
     | MuteDone(_, Error error) ->
       log.LogWarning(
         "Mute change on {Handle} failed: {Error}",
@@ -1258,8 +1260,8 @@ module Parts =
 
     card.Child(StackPanel().Spacing(10.0).Children(header, feed))
 
-  /// One moderator pin affordance on one board row: the commit it acts
-  /// on, whether its pin stands, and whether a pin call is in flight.
+  // One moderator pin affordance on one board row: the commit it acts
+  // on, whether its pin stands, and whether a pin call is in flight.
   [<Struct>]
   type BoardPinSlot = {
     Commit: Commit
@@ -1511,8 +1513,9 @@ let view
   // states: the pinned commit leads, its marker above it, and the
   // unseen divider stands above the first read commit when newer
   // commits from other authors precede it.
-  let rowsOf(current: State.Model) : BoardRow list =
-    let board = current.Board
+  let rowsOf
+    (board: BoardState, readFrom: DateTimeOffset option, pinBusy: bool)
+    : BoardRow list =
     let ordered = GuildBoard.ordered board
 
     let nonPinned =
@@ -1520,11 +1523,9 @@ let view
       |> List.choose(fun (node, pinned) -> if pinned then None else Some node)
 
     let firstRead =
-      current.ReadFrom
+      readFrom
       |> Option.bind(fun watermark ->
         GuildBoard.firstReadCommitId(nonPinned, watermark, viewerHandle))
-
-    let pinBusy = current.PinBusy.IsSome
 
     ordered
     |> List.collect(fun (node, pinned) ->
@@ -1642,7 +1643,13 @@ let view
               empty
             )
         )
-      Items = model |> Observable.map rowsOf |> Observable.distinctUntilChanged
+      Items =
+        model
+        |> Observable.map(fun current ->
+          current.Board, current.ReadFrom, current.PinBusy.IsSome)
+        |> Observable.distinctUntilChanged
+        |> Observable.map rowsOf
+        |> Observable.distinctUntilChanged
       KeyOf = rowId
       Row = row
       Footer = ValueSome loadMore

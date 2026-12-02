@@ -1,5 +1,6 @@
 module DevNull.Client.Components.GuildRow
 
+open System
 open Avalonia.Controls
 open DevNull.Client.Core.ApiTypes
 open DevNull.Client.ImageCache
@@ -9,7 +10,7 @@ open DevNull.Client.ImageCache
 type ActionHooks = {
   OnJoinToggle: Guild -> unit
   OnMuteToggle: Guild -> unit
-  Busy: bool
+  Busy: IObservable<bool>
 }
 
 /// One directory card, the site's own: the icon or its emoji as the

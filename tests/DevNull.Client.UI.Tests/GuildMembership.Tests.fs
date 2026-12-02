@@ -22,6 +22,35 @@ let private textBoxValue(window: Window, name: string) : string option =
     | :? TextBox as box -> Option.ofObj box.Text
     | _ -> None)
 
+let private joinedGuildsRefreshCount(api: FakeApi) : int =
+  api.Requests
+  |> List.filter(fun req ->
+    req.Method = "GET" && req.Target = "/api/v1/me/guilds")
+  |> List.length
+
+let private directoryPageJson =
+  """{"data":[{"handle":"zig","name":"Ziglang","emoji":"⚡","icon_url":null,"description":"Low-level systems.","member_count":90,"is_joined":false,"is_muted":false,"is_paused":false,"html_url":"https://dev-null.sh/guilds/zig"}],"links":{},"meta":{"current_page":1,"last_page":1,"total":1}}"""
+
+let private directoryMembershipApi() =
+  FakeApi(fun request ->
+    if request.Method = "GET" && request.Target = "/api/v1/me/guilds" then
+      ok joinedGuildsJson
+    elif
+      request.Method = "GET" && request.Target.StartsWith "/api/v1/guilds"
+    then
+      ok directoryPageJson
+    elif
+      (request.Method = "POST" || request.Method = "DELETE")
+      && request.Target.StartsWith "/api/v1/guilds/"
+    then
+      ok "{}"
+    elif request.Target.StartsWith "/api/v1/log/" then
+      ok logPageJson
+    else
+      (match accountAnswer request with
+       | ValueSome answer -> answer
+       | ValueNone -> ok "{}"))
+
 let tests =
   testList "website guild membership" [
     testCaseAsync
@@ -371,6 +400,211 @@ let tests =
           )
 
         Expect.isTrue markerGone "the pinned marker stayed after unpin"
+
+        do! onUiAsync(fun () -> window.Close())
+      })
+
+    testCaseAsync
+      "joining or muting a guild from the directory refreshes joined guilds"
+      (async {
+        let api = directoryMembershipApi()
+        let! window = startShell(signedInStore(), api :> IHttp)
+
+        let! rustShown = seesVisible(window, "Rustaceans")
+        Expect.isTrue rustShown "Rustaceans row never appeared"
+
+        do! clickWhenShown(window, "Guilds")
+
+        let! zigShown = seesVisible(window, "Ziglang")
+        Expect.isTrue zigShown "the directory card never rendered"
+
+        let! muteReady =
+          waitForAsync(
+            5000,
+            (fun () -> controlByName(window, "GuildMute_zig")),
+            Option.isSome
+          )
+
+        Expect.isTrue muteReady "the directory Mute button never appeared"
+
+        let beforeMute = joinedGuildsRefreshCount api
+        do! clickNamed(window, "GuildMute_zig")
+
+        let! muteSent =
+          waitForAsync(
+            5000,
+            (fun () -> api.Requests),
+            (fun requests ->
+              requests
+              |> List.exists(fun req ->
+                req.Method = "POST" && req.Target = "/api/v1/guilds/zig/mute"))
+          )
+
+        Expect.isTrue muteSent "POST mute was never sent from /guilds"
+
+        let! refreshedAfterMute =
+          waitForAsync(
+            5000,
+            (fun () -> joinedGuildsRefreshCount api),
+            (fun count -> count > beforeMute)
+          )
+
+        Expect.isTrue
+          refreshedAfterMute
+          "muting from /guilds did not trigger GET /api/v1/me/guilds"
+
+        let! unmuteLabel =
+          waitForAsync(
+            5000,
+            (fun () -> controlByName(window, "GuildMute_zig")),
+            (fun control ->
+              control
+              |> Option.map(fun button ->
+                button :? Button && hasText(button, "Unmute"))
+              |> Option.defaultValue false)
+          )
+
+        Expect.isTrue unmuteLabel "the directory card never flipped to Unmute"
+
+        let beforeJoin = joinedGuildsRefreshCount api
+        do! clickNamed(window, "GuildJoin_zig")
+
+        let! joinSent =
+          waitForAsync(
+            5000,
+            (fun () -> api.Requests),
+            (fun requests ->
+              requests
+              |> List.exists(fun req ->
+                req.Method = "POST"
+                && req.Target = "/api/v1/guilds/zig/membership"))
+          )
+
+        Expect.isTrue joinSent "POST membership was never sent from /guilds"
+
+        let! refreshedAfterJoin =
+          waitForAsync(
+            5000,
+            (fun () -> joinedGuildsRefreshCount api),
+            (fun count -> count > beforeJoin)
+          )
+
+        Expect.isTrue
+          refreshedAfterJoin
+          "joining from /guilds did not trigger GET /api/v1/me/guilds"
+
+        do! onUiAsync(fun () -> window.Close())
+      })
+
+    testCaseAsync
+      "muting or unmuting a guild from its board refreshes joined guilds"
+      (async {
+        let api = guildMembershipApi()
+        let! window = startShell(signedInStore(), api :> IHttp)
+
+        let! rustShown = seesVisible(window, "Rustaceans")
+        Expect.isTrue rustShown "Rustaceans row never appeared"
+
+        do! clickNamed(window, "JoinedGuildRow_rust")
+
+        let! unmuteReady =
+          waitForAsync(
+            8000,
+            (fun () -> controlByName(window, "GuildMuteButton")),
+            (fun control ->
+              control
+              |> Option.map(fun button ->
+                button :? Button
+                && effectiveVisible button
+                && hasText(button, "Unmute"))
+              |> Option.defaultValue false)
+          )
+
+        Expect.isTrue unmuteReady "the board Unmute button never appeared"
+
+        let beforeUnmute = joinedGuildsRefreshCount api
+        do! clickNamed(window, "GuildMuteButton")
+
+        let! unmuteSent =
+          waitForAsync(
+            5000,
+            (fun () -> api.Requests),
+            (fun requests ->
+              requests
+              |> List.exists(fun req ->
+                req.Method = "DELETE"
+                && req.Target = "/api/v1/guilds/rust/mute"))
+          )
+
+        Expect.isTrue unmuteSent "DELETE mute was never sent from /guilds/rust"
+
+        let! refreshedAfterUnmute =
+          waitForAsync(
+            5000,
+            (fun () -> joinedGuildsRefreshCount api),
+            (fun count -> count > beforeUnmute)
+          )
+
+        Expect.isTrue
+          refreshedAfterUnmute
+          "unmuting from /guilds/rust did not trigger GET /api/v1/me/guilds"
+
+        let beforeLeave = joinedGuildsRefreshCount api
+        do! clickNamed(window, "GuildJoinButton")
+
+        let! muteReady =
+          waitForAsync(
+            8000,
+            (fun () -> controlByName(window, "GuildMuteButton")),
+            (fun control ->
+              control
+              |> Option.map(fun button ->
+                button :? Button
+                && effectiveVisible button
+                && hasText(button, "Mute"))
+              |> Option.defaultValue false)
+          )
+
+        Expect.isTrue
+          muteReady
+          "the board Mute button never revealed after Leave"
+
+        let! leaveRefreshed =
+          waitForAsync(
+            5000,
+            (fun () -> joinedGuildsRefreshCount api),
+            (fun count -> count > beforeLeave)
+          )
+
+        Expect.isTrue
+          leaveRefreshed
+          "leaving from /guilds/rust did not trigger GET /api/v1/me/guilds"
+
+        let beforeMute = joinedGuildsRefreshCount api
+        do! clickNamed(window, "GuildMuteButton")
+
+        let! muteSent =
+          waitForAsync(
+            5000,
+            (fun () -> api.Requests),
+            (fun requests ->
+              requests
+              |> List.exists(fun req ->
+                req.Method = "POST" && req.Target = "/api/v1/guilds/rust/mute"))
+          )
+
+        Expect.isTrue muteSent "POST mute was never sent from /guilds/rust"
+
+        let! refreshedAfterMute =
+          waitForAsync(
+            5000,
+            (fun () -> joinedGuildsRefreshCount api),
+            (fun count -> count > beforeMute)
+          )
+
+        Expect.isTrue
+          refreshedAfterMute
+          "muting from /guilds/rust did not trigger GET /api/v1/me/guilds"
 
         do! onUiAsync(fun () -> window.Close())
       })

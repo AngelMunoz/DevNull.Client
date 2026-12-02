@@ -1,10 +1,12 @@
 module DevNull.Client.Components.GuildRow
 
+open System
 open Avalonia
 open Avalonia.Controls
 open Avalonia.Layout
 open Avalonia.Media
 open NXUI.Extensions
+open FSharp.Control.Reactive
 open DevNull.Client
 open DevNull.Client.Components.AsyncImage
 open DevNull.Client.Core.ApiTypes
@@ -17,7 +19,7 @@ open DevNull.Client.Theme
 type ActionHooks = {
   OnJoinToggle: Guild -> unit
   OnMuteToggle: Guild -> unit
-  Busy: bool
+  Busy: IObservable<bool>
 }
 
 [<Struct>]
@@ -41,9 +43,9 @@ let chip(word: string, filled: bool) : Control =
       )
 
   if filled then
-    border.Classes(Theme.name Theme.PrimarySoftBack) :> Control
+    border.Classes(Theme.name Theme.PrimarySoftBack)
   else
-    border :> Control
+    border
 
 let stateChips(guild: Guild) : Control array = [|
   if guild.IsJoined then
@@ -150,10 +152,23 @@ let view(props: Props) : Control =
         args.Handled <- true
         props.OnOpen guild)
 
+  let root =
+    Border()
+      .Classes(Theme.name Theme.Hairline)
+      .BorderThickness(Thickness(1.0))
+      .CornerRadius(CornerRadius 10.0)
+      .Margin(0.0, 0.0, 10.0, 10.0)
+
   let body: Control =
     match props.Actions with
     | ValueNone -> card
     | ValueSome actions ->
+      let enabled =
+        actions.Busy
+        |> Observable.map not
+        |> Observable.distinctUntilChanged
+        |> Observable.takeUntilOther root.DetachedFromVisualTree
+
       let joinStyle =
         if guild.IsJoined then
           Theme.GhostButton
@@ -166,7 +181,7 @@ let view(props: Props) : Control =
           .Classes(Theme.name joinStyle)
           .Padding(10.0, 4.0)
           .FontSize(12.0)
-          .IsEnabled(not actions.Busy)
+          .IsEnabled(enabled)
           .Content(if guild.IsJoined then "Leave" else "Join")
           .OnClickHandler(fun _ args ->
             args.Handled <- true
@@ -182,7 +197,7 @@ let view(props: Props) : Control =
             .Classes(Theme.name Theme.GhostButton)
             .Padding(10.0, 4.0)
             .FontSize(12.0)
-            .IsEnabled(not actions.Busy)
+            .IsEnabled(enabled)
             .Content(if guild.IsMuted then "Unmute" else "Mute")
             .OnClickHandler(fun _ args ->
               args.Handled <- true
@@ -198,9 +213,4 @@ let view(props: Props) : Control =
 
       StackPanel().Children(card, actionBar)
 
-  Border()
-    .Classes(Theme.name Theme.Hairline)
-    .BorderThickness(Thickness(1.0))
-    .CornerRadius(CornerRadius 10.0)
-    .Margin(0.0, 0.0, 10.0, 10.0)
-    .Child(body)
+  root.Child(body)

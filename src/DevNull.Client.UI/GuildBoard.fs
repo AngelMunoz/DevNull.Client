@@ -142,28 +142,30 @@ module GuildBoard =
       false
     )
 
+  let applyJoined(guild: Guild, joining: bool) : Guild =
+    match joining, guild.IsJoined with
+    | true, true -> {
+        guild with
+            IsJoined = true
+            IsMuted = false
+      }
+    | true, false -> {
+        guild with
+            IsJoined = true
+            IsMuted = false
+            MemberCount = guild.MemberCount + 1
+      }
+    | false, true -> {
+        guild with
+            IsJoined = false
+            MemberCount = max 0 (guild.MemberCount - 1)
+      }
+    | false, false -> { guild with IsJoined = false }
+
   let withJoined(state: BoardState, joined: bool) : BoardState = {
     state with
         Guild =
-          state.Guild
-          |> Option.map(fun guild ->
-            let count =
-              if joined then
-                if guild.IsJoined then
-                  guild.MemberCount
-                else
-                  guild.MemberCount + 1
-              else if guild.IsJoined then
-                max 0 (guild.MemberCount - 1)
-              else
-                guild.MemberCount
-
-            {
-              guild with
-                  IsJoined = joined
-                  IsMuted = if joined then false else guild.IsMuted
-                  MemberCount = count
-            })
+          state.Guild |> Option.map(fun guild -> applyJoined(guild, joined))
   }
 
   let withMuted(state: BoardState, muted: bool) : BoardState = {

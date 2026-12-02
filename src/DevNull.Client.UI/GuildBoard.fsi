@@ -92,6 +92,12 @@ module GuildBoard =
     commits: CommitNode list * readFrom: DateTimeOffset * viewerHandle: string ->
       string option
 
+  /// Applies a membership transition to one guild row. Joining clears
+  /// any mute and increments the member count when not already joined;
+  /// leaving keeps the mute state unchanged and decrements the member
+  /// count when currently joined.
+  val applyJoined: guild: Guild * joining: bool -> Guild
+
   /// Updates the board's guild membership state. Joining clears any
   /// mute and adjusts the member count; leaving keeps the mute state
   /// unchanged and adjusts the member count.

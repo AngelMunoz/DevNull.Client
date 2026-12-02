@@ -897,6 +897,7 @@ let tests =
               Env = env
               SignedIn = signedInSession()
               OnOpen = fun guild -> opened.Add guild.Handle
+              OnChanged = ValueNone
               Title = "Guilds"
             }
             :> Control)
@@ -978,6 +979,7 @@ let tests =
               Env = env2
               SignedIn = signedInSession()
               OnOpen = ignore
+              OnChanged = ValueNone
               Title = "Guilds"
             }
             :> Control)
@@ -1035,6 +1037,7 @@ let tests =
               Env = env
               SignedIn = signedInSession()
               OnOpen = ignore
+              OnChanged = ValueNone
               Title = "Guilds"
             }
             :> Control)

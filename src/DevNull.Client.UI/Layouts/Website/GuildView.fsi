@@ -15,7 +15,8 @@ open DevNull.Client.UserSettingsStore
 
 /// How a guild board reads the sidebar's read watermark on entry,
 /// clears the guild's missed-commits count locally once marked read,
-/// and refreshes the sidebar's joined-guilds list after join or leave.
+/// and refreshes the sidebar's joined-guilds list after join, leave,
+/// mute, or unmute.
 [<Struct>]
 type JoinedGuildHooks = {
   ReadFrom: string -> DateTimeOffset option

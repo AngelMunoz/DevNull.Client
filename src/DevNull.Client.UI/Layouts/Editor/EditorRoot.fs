@@ -99,6 +99,7 @@ type Runtime = {
   ClearTerminal: unit -> unit
   RefreshHistory: unit -> unit
   OpenRepo: string -> unit
+  OpenOrg: string -> unit
   CloseRepo: string -> unit
   Repos: IObservable<Map<string, Control>>
   OpenSearch: string -> unit
@@ -192,6 +193,7 @@ type Msg =
   | ReplyRequested of Commit
   | ComposerChanged of ComposerEvent
   | OpenRepo of string
+  | OpenOrg of string
   | OpenSearch of string
   | OpenSaved
   | OpenQueue
@@ -220,6 +222,7 @@ type HistorySinks = {
   Reply: Commit -> unit
   Quote: Commit -> unit
   OpenRepo: string -> unit
+  OpenOrg: string -> unit
   OpenGuild: string -> unit
   Shared: User -> unit
   Fetch: Result<unit, string> -> unit
@@ -350,6 +353,7 @@ let historyProps(args: HistoryArgs<'env>) : HistoryTab.Props<'env> = {
   OnReplyRequested = args.Sinks.Reply
   OnQuoteRequested = args.Sinks.Quote
   OnOpenRepo = args.Sinks.OpenRepo
+  OnOpenOrg = args.Sinks.OpenOrg
   OnOpenGuild = args.Sinks.OpenGuild
   OnShared = args.Sinks.Shared
   OnFetch = args.Sinks.Fetch
@@ -363,6 +367,7 @@ type ThreadHooks = {
   Quote: Commit -> unit
   Reply: Commit -> unit
   OpenRepo: string -> unit
+  OpenOrg: string -> unit
   OpenGuild: string -> unit
   Shared: User -> unit
 }
@@ -381,6 +386,7 @@ let threadProps
   OnReplyRequested = hooks.Reply
   OnOpenThread = hooks.Open
   OnOpenRepo = hooks.OpenRepo
+  OnOpenOrg = hooks.OpenOrg
   OnOpenGuild = hooks.OpenGuild
   OnShared = hooks.Shared
 }
@@ -391,24 +397,32 @@ type RepoHooks = {
   OpenReply: Commit -> unit
   OpenQuote: Commit -> unit
   OpenRepo: string -> unit
+  OpenOrg: string -> unit
   OpenGuild: string -> unit
   Shared: User -> unit
 }
 
-let repoProps
-  (props: Props<'env>, handle: string, hooks: RepoHooks)
-  : RepoTab.Props<'env> = {
+[<Struct>]
+type RepoArgs = {
+  Handle: string
+  Kind: RepoTab.RepoKind
+  Hooks: RepoHooks
+}
+
+let repoProps(props: Props<'env>, args: RepoArgs) : RepoTab.Props<'env> = {
   Env = props.Env
   Session = props.Session
-  Handle = handle
+  Handle = args.Handle
+  Kind = args.Kind
   Zone = props.Zone
   Now = props.Now
-  OnOpenCommit = hooks.OpenCommit
-  OnReply = hooks.OpenReply
-  OnQuote = hooks.OpenQuote
-  OnOpenRepo = hooks.OpenRepo
-  OnOpenGuild = hooks.OpenGuild
-  OnShared = hooks.Shared
+  OnOpenCommit = args.Hooks.OpenCommit
+  OnReply = args.Hooks.OpenReply
+  OnQuote = args.Hooks.OpenQuote
+  OnOpenRepo = args.Hooks.OpenRepo
+  OnOpenOrg = args.Hooks.OpenOrg
+  OnOpenGuild = args.Hooks.OpenGuild
+  OnShared = args.Hooks.Shared
 }
 
 let inline remoteTitle(target: ChatTarget) : string =
@@ -553,6 +567,17 @@ let openRepo(args: UpdateArgs<'env>, handle: string, model: Model) =
   }
 
   next, Cmd.ofAction(fun () -> args.Runtime.OpenRepo handle)
+
+let openOrg(args: UpdateArgs<'env>, handle: string, model: Model) =
+  let tab = EditorTab.org(TabId.org handle, handle)
+
+  let next = {
+    model with
+        Frame = EditorState.openTab(tab, model.Frame)
+        FlyoutOpen = false
+  }
+
+  next, Cmd.ofAction(fun () -> args.Runtime.OpenOrg handle)
 
 let openSearch(args: UpdateArgs<'env>, term: string, model: Model) =
   let tab = EditorTab.search(TabId.search term, term)
@@ -731,7 +756,7 @@ let update(args: UpdateArgs<'env>, msg: Msg, model: Model) =
     let cmd =
       if closed && TabId.isList id then
         Cmd.ofAction(fun () -> args.Runtime.CloseList(TabId.key id))
-      elif closed && TabId.isRepo id then
+      elif closed && (TabId.isRepo id || TabId.isOrg id) then
         Cmd.ofAction(fun () -> args.Runtime.CloseRepo(TabId.key id))
       elif closed && TabId.isSearch id then
         Cmd.ofAction(fun () -> args.Runtime.CloseSearch(TabId.key id))
@@ -968,6 +993,7 @@ let update(args: UpdateArgs<'env>, msg: Msg, model: Model) =
 
       next, syncPanelRuntime(args, next.Panel)
   | OpenRepo handle -> openRepo(args, handle, model)
+  | OpenOrg handle -> openOrg(args, handle, model)
   | OpenSearch term -> openSearch(args, term, model)
   | OpenSaved -> openList(args, ListTab.Saved, model)
   | OpenQueue -> openList(args, ListTab.Queue, model)
@@ -1610,7 +1636,7 @@ let view(args: ViewArgs<'env>) : Control =
           args.Runtime.History
         elif TabId.isList id then
           lists |> Map.tryFind(TabId.key id) |> Option.defaultValue loading
-        elif TabId.isRepo id then
+        elif TabId.isRepo id || TabId.isOrg id then
           repos |> Map.tryFind(TabId.key id) |> Option.defaultValue loading
         elif TabId.isSearch id then
           searches |> Map.tryFind(TabId.key id) |> Option.defaultValue loading
@@ -2098,6 +2124,7 @@ let mountFor(dispatcher: IDispatcher, props: Props<'env>) : EditorMount =
               OnReply = fun target -> replies.OnNext target
               OnQuote = fun target -> quotes.OnNext target
               OnOpenRepo = fun handle -> repoOpens.OnNext handle
+              OnOpenOrg = fun handle -> commandPath.OnNext(OpenOrg handle)
               OnOpenGuild = fun handle -> commandPath.OnNext(OpenGuild handle)
               OnShared = fun user -> remoteOpens.OnNext(Partner user)
             }
@@ -2177,6 +2204,7 @@ let mountFor(dispatcher: IDispatcher, props: Props<'env>) : EditorMount =
                 if selected.Value = log then
                   quotes.OnNext commit
             OpenRepo = fun handle -> repoOpens.OnNext handle
+            OpenOrg = fun handle -> commandPath.OnNext(OpenOrg handle)
             OpenGuild = fun handle -> commandPath.OnNext(OpenGuild handle)
             Shared = fun user -> remoteOpens.OnNext(Partner user)
             Fetch =
@@ -2208,7 +2236,7 @@ let mountFor(dispatcher: IDispatcher, props: Props<'env>) : EditorMount =
                 commandPath.OnNext(GuildFormOpened GuildFormDialog.Create)
             OnOpenCommit =
               fun commitId -> commandPath.OnNext(OpenThreadById commitId)
-            OnOpenOrg = ignore
+            OnOpenOrg = fun handle -> commandPath.OnNext(OpenOrg handle)
             OnOpenSearch = fun term -> commandPath.OnNext(OpenSearch term)
             OnSelectRef = fun log -> paletteRefs.OnNext log
             OnOpenNotifications = fun () -> commandPath.OnNext OpenNotifications
@@ -2273,6 +2301,7 @@ let mountFor(dispatcher: IDispatcher, props: Props<'env>) : EditorMount =
             OnReply = fun commit -> replies.OnNext commit
             OnQuote = fun commit -> quotes.OnNext commit
             OnOpenRepo = fun handle -> repoOpens.OnNext handle
+            OnOpenOrg = fun handle -> commandPath.OnNext(OpenOrg handle)
             OnOpenGuild = fun handle -> commandPath.OnNext(OpenGuild handle)
             OnShared = fun user -> remoteOpens.OnNext(Partner user)
           }
@@ -2308,6 +2337,7 @@ let mountFor(dispatcher: IDispatcher, props: Props<'env>) : EditorMount =
               Quote = fun commit -> quotes.OnNext commit
               Reply = fun commit -> replies.OnNext commit
               OpenRepo = fun handle -> repoOpens.OnNext handle
+              OpenOrg = fun handle -> commandPath.OnNext(OpenOrg handle)
               OpenGuild = fun handle -> commandPath.OnNext(OpenGuild handle)
               Shared = fun user -> remoteOpens.OnNext(Partner user)
             }
@@ -2325,8 +2355,11 @@ let mountFor(dispatcher: IDispatcher, props: Props<'env>) : EditorMount =
       entry.Lifetime.Dispose()
     | None -> ()
 
-  let openRepo(handle: string) =
-    let key = TabId.key(TabId.repo handle)
+  let openRepoTab(kind: RepoTab.RepoKind, handle: string) =
+    let key =
+      match kind with
+      | RepoTab.UserRepo -> TabId.key(TabId.repo handle)
+      | RepoTab.OrgRepo -> TabId.key(TabId.org handle)
 
     if not(Map.containsKey key repoEntries.Value) then
       let view, lifetime =
@@ -2334,14 +2367,18 @@ let mountFor(dispatcher: IDispatcher, props: Props<'env>) : EditorMount =
           dispatcher,
           repoProps(
             props,
-            handle,
             {
-              OpenCommit = fun commit -> opens.OnNext commit
-              OpenReply = fun commit -> replies.OnNext commit
-              OpenQuote = fun commit -> quotes.OnNext commit
-              OpenRepo = fun next -> repoOpens.OnNext next
-              OpenGuild = fun handle -> commandPath.OnNext(OpenGuild handle)
-              Shared = fun user -> remoteOpens.OnNext(Partner user)
+              Handle = handle
+              Kind = kind
+              Hooks = {
+                OpenCommit = fun commit -> opens.OnNext commit
+                OpenReply = fun commit -> replies.OnNext commit
+                OpenQuote = fun commit -> quotes.OnNext commit
+                OpenRepo = fun next -> repoOpens.OnNext next
+                OpenOrg = fun next -> commandPath.OnNext(OpenOrg next)
+                OpenGuild = fun next -> commandPath.OnNext(OpenGuild next)
+                Shared = fun user -> remoteOpens.OnNext(Partner user)
+              }
             }
           )
         )
@@ -2349,6 +2386,9 @@ let mountFor(dispatcher: IDispatcher, props: Props<'env>) : EditorMount =
       repoEntries.OnNext(
         repoEntries.Value.Add(key, { View = view; Lifetime = lifetime })
       )
+
+  let openRepo(handle: string) = openRepoTab(RepoTab.UserRepo, handle)
+  let openOrg(handle: string) = openRepoTab(RepoTab.OrgRepo, handle)
 
   let closeRepo(key: string) =
     match Map.tryFind key repoEntries.Value with
@@ -2374,6 +2414,7 @@ let mountFor(dispatcher: IDispatcher, props: Props<'env>) : EditorMount =
             OnReply = fun commit -> replies.OnNext commit
             OnQuote = fun commit -> quotes.OnNext commit
             OnOpenRepo = fun handle -> repoOpens.OnNext handle
+            OnOpenOrg = fun handle -> commandPath.OnNext(OpenOrg handle)
             OnOpenGuild = fun handle -> commandPath.OnNext(OpenGuild handle)
             OnShared = fun user -> remoteOpens.OnNext(Partner user)
           }
@@ -2467,6 +2508,7 @@ let mountFor(dispatcher: IDispatcher, props: Props<'env>) : EditorMount =
             OnReply = fun commit -> replies.OnNext commit
             OnQuote = fun commit -> quotes.OnNext commit
             OnOpenRepo = fun next -> repoOpens.OnNext next
+            OnOpenOrg = fun next -> commandPath.OnNext(OpenOrg next)
             OnShared = fun user -> remoteOpens.OnNext(Partner user)
             OnOpenGuild = fun next -> commandPath.OnNext(OpenGuild next)
             OnStage = fun target -> commandPath.OnNext(StageGuild target)
@@ -2632,6 +2674,7 @@ let mountFor(dispatcher: IDispatcher, props: Props<'env>) : EditorMount =
     ClearTerminal = clearTerminal
     RefreshHistory = fun () -> show(selected.Value, EditorPlace.empty)
     OpenRepo = openRepo
+    OpenOrg = openOrg
     CloseRepo = closeRepo
     Repos = repos
     OpenSearch = openSearch

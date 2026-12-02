@@ -301,4 +301,204 @@ let tests =
 
         do! close(window, handle)
       })
+
+    testCaseAsync
+      "opening an organization from the palette opens an OrgRepo tab and disposes it on close"
+      (async {
+        let orgProfileJson =
+          sprintf
+            """{"data":{"handle":"acme","name":"Acme","avatar_url":null,"bio":"The org.","location":"Berlin","website":"https://acme.example","github_url":"https://github.com/acme","html_url":"https://dev-null.sh/org/acme","is_followed":false,"can_claim":false,"settings_url":null,"lane":null,"followers_count":7,"admins":[%s]}}"""
+            apiUserJson
+
+        let orgCommitsJson =
+          sprintf
+            """{"data":[%s],"links":{},"meta":{"per_page":20,"next_cursor":null,"prev_cursor":null}}"""
+            (commitJson.Replace("It was DNS.", "Org release commit."))
+
+        let orgMentionsJson =
+          sprintf
+            """{"data":[%s],"links":{},"meta":{"per_page":20,"next_cursor":null,"prev_cursor":null}}"""
+            (secondCommitJson.Replace(
+              "Second commit.",
+              "Mentioning @acme here."
+            ))
+
+        let api =
+          FakeApi(fun request ->
+            if request.Target.StartsWith "/api/v1/search/profiles" then
+              ok
+                """{"users":[],"organizations":[{"handle":"acme","name":"Acme","avatar_url":null,"bio":"The org.","website":"https://acme.example","github_url":"https://github.com/acme","html_url":"https://dev-null.sh/org/acme","lane":null,"followers_count":7,"is_followed":false}]}"""
+            elif request.Target.StartsWith "/api/v1/search/commits" then
+              ok """{"data":[]}"""
+            elif request.Target = "/api/v1/organizations/acme" then
+              ok orgProfileJson
+            elif
+              request.Target.StartsWith "/api/v1/organizations/acme/commits"
+            then
+              ok orgCommitsJson
+            elif
+              request.Target.StartsWith "/api/v1/organizations/acme/mentions"
+            then
+              ok orgMentionsJson
+            elif request.Target = "/api/v1/organizations/acme/follow" then
+              ok "{}"
+            elif request.Target.StartsWith "/api/v1/log/" then
+              ok logPageJson
+            elif request.Target.StartsWith "/api/v1/scheduled-commits" then
+              ok "{}"
+            else
+              (match accountAnswer request with
+               | ValueSome answer -> answer
+               | ValueNone -> ok "{}"))
+
+        let! window, handle = mountAt1600 api
+
+        let! shown =
+          waitForAsync(
+            8000,
+            (fun () -> window),
+            fun root -> hasText(root, "It was DNS.")
+          )
+
+        Expect.isTrue shown "the history never rendered"
+
+        do! clickName(window, "EditorSearch")
+
+        let! opened =
+          waitForAsync(
+            5000,
+            (fun () -> window),
+            fun root -> visible(root, "SearchInput")
+          )
+
+        Expect.isTrue opened "the search dialog never opened"
+
+        do! typeQuery(window, "@acme")
+
+        let! profilesSearched =
+          waitForAsync(
+            5000,
+            (fun () -> api.Requests),
+            fun requests ->
+              requests
+              |> List.exists(fun request ->
+                request.Target.StartsWith "/api/v1/search/profiles")
+          )
+
+        Expect.isTrue profilesSearched "the profile search never ran"
+
+        let! orgRow =
+          waitForAsync(
+            5000,
+            (fun () -> window),
+            fun root -> visible(root, "SearchRow0")
+          )
+
+        Expect.isTrue orgRow "the organization result never rendered"
+
+        do! pressEnter window
+
+        let! orgTab =
+          waitForAsync(
+            8000,
+            (fun () -> window),
+            fun root ->
+              visible(root, "EditorTab-org:acme")
+              && rowHasText(root, "EditorTab-org:acme", "@acme (org)")
+              && visible(root, "RepoOrgTag")
+              && hasText(root, "Org release commit.")
+          )
+
+        Expect.isTrue orgTab "enter on an organization never opened OrgRepo"
+
+        Expect.isFalse
+          (api.Requests
+           |> List.exists(fun req -> req.Target = "/api/v1/users/acme"))
+          "OrgRepo fetched /users/acme instead of /organizations/acme"
+
+        let! liveAfterOpen = probeUiAsync(fun () -> RepoTab.Live.current())
+        Expect.equal liveAfterOpen 1 "OrgRepo did not mount one RepoTab program"
+
+        let! followBefore =
+          waitForAsync(
+            5000,
+            (fun () -> window),
+            fun root -> rowHasText(root, "RepoFollow", "FOLLOW")
+          )
+
+        Expect.isTrue followBefore "FOLLOW button never rendered"
+
+        do! clickName(window, "RepoFollow")
+
+        let! followed =
+          waitForAsync(
+            5000,
+            (fun () -> window),
+            fun root -> rowHasText(root, "RepoFollow", "FOLLOWING")
+          )
+
+        Expect.isTrue followed "FOLLOW button did not toggle to FOLLOWING"
+
+        Expect.isTrue
+          (api.Requests
+           |> List.exists(fun req ->
+             req.Method = "POST"
+             && req.Target = "/api/v1/organizations/acme/follow"))
+          "POST /organizations/acme/follow did not run"
+
+        do! clickName(window, "RepoAdmins")
+
+        let! adminsOpen =
+          waitForAsync(
+            5000,
+            (fun () -> window),
+            fun root ->
+              visible(root, "RepoListClose")
+              && visible(root, "RepoList-octocat")
+          )
+
+        Expect.isTrue adminsOpen "ADMINS inline list never opened"
+
+        do! clickName(window, "RepoListClose")
+
+        let! adminsClosed =
+          waitForAsync(
+            3000,
+            (fun () -> window),
+            fun root -> not(visible(root, "RepoListClose"))
+          )
+
+        Expect.isTrue adminsClosed "ADMINS inline list never closed"
+
+        do! clickName(window, "RepoOrgMentions")
+
+        let! mentionsShown =
+          waitForAsync(
+            8000,
+            (fun () -> window),
+            fun root -> hasText(root, "Mentioning @acme here.")
+          )
+
+        Expect.isTrue mentionsShown "MENTIONS switch never loaded mentions"
+
+        do! clickName(window, "EditorTabClose-org:acme")
+
+        let! tabClosed =
+          waitForAsync(
+            5000,
+            (fun () -> window),
+            fun root -> not(visible(root, "EditorTab-org:acme"))
+          )
+
+        Expect.isTrue tabClosed "organization tab did not close"
+
+        let! liveAfterClose = probeUiAsync(fun () -> RepoTab.Live.current())
+
+        Expect.equal
+          liveAfterClose
+          0
+          "organization RepoTab program outlived its tab"
+
+        do! close(window, handle)
+      })
   ]

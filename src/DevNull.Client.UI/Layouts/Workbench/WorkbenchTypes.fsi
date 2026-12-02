@@ -4,7 +4,7 @@ open DevNull.Client.Core.ApiTypes
 
 /// One workbench ref: one of the three histories, the saved and
 /// scheduled lists, the notifications list, the guild directory, a
-/// user's repository, or a guild's board.
+/// user's repository, an organization's profile, or a guild's board.
 type Ref =
   private
   | HistoryRef of LogKind
@@ -15,6 +15,7 @@ type Ref =
   | GuildsRef
   | GuildRef of handle: string
   | RepositoryRef of handle: string
+  | OrganizationRef of handle: string
 
 /// The list a history program reads: one log, or the signed user's
 /// starred commits, which are the app's saved list.
@@ -40,7 +41,7 @@ type WorkbenchState = private {
 module Ref =
 
   /// The name a reader sees: a log's title, a list's title, or the
-  /// repository handle with its `@`.
+  /// repository or organization handle with its `@`.
   val label: ref: Ref -> string
 
   /// The stored token of one ref, the one `WorkbenchSettings.store`
@@ -55,6 +56,9 @@ module Ref =
 
   /// The handle behind a repository ref, when the ref is one.
   val repository: ref: Ref -> string option
+
+  /// The handle behind an organization ref, when the ref is one.
+  val organization: ref: Ref -> string option
 
   /// True for the notifications ref.
   val notifications: ref: Ref -> bool
@@ -101,6 +105,8 @@ module internal Build =
   val guild: handle: string -> Ref
 
   val repository: handle: string -> Ref
+
+  val organization: handle: string -> Ref
 
   val state: ref: Ref * checkoutId: string option -> WorkbenchState
 

@@ -20,12 +20,23 @@ open DevNull.Client.UiClock
 open DevNull.Client.UserSettingsStore
 open MVUish.Avalonia
 
+/// Whether the tab shows a person's repository or an organization's profile.
+type RepoKind =
+  | UserRepo
+  | OrgRepo
+
+/// Which feed an organization tab shows below its header.
+type OrgFeed =
+  | Commits
+  | Mentions
+
 /// Which list a profile's count opens.
 type FollowedList =
   | Followers
   | Following
+  | Admins
 
-/// One follower or following list inside the tab.
+/// One follower, following, or admin list inside the tab.
 type ListState = {
   Kind: FollowedList option
   Items: User list
@@ -34,16 +45,23 @@ type ListState = {
   Error: AppError option
 }
 
-/// The repository tab's state: the profile, the handle's commits,
-/// the open list, the follow call, and the clock.
+/// The repository tab's state: the profile or organization, its commits
+/// and mentions, the open list, the follow call, and the clock.
 type Model = {
   Loading: bool
   Error: AppError option
   Details: ProfileDetails option
+  OrgDetails: OrganizationProfile option
   Commits: CommitNode list
   CommitsCursor: string option
   CommitsLoading: bool
   CommitsError: AppError option
+  Mentions: CommitNode list
+  MentionsCursor: string option
+  MentionsLoading: bool
+  MentionsError: AppError option
+  MentionsLoaded: bool
+  OrgFeed: OrgFeed
   List: ListState
   FollowBusy: bool
   Cards: EditorCards.State
@@ -53,11 +71,16 @@ type Model = {
 /// The messages of one repository tab.
 type Msg =
   | ProfileFetched of Result<ProfileDetails, AppError>
+  | OrgFetched of Result<OrganizationProfile, AppError>
   | CommitsFetched of Result<Page<CommitNode>, AppError>
   | CommitsAppended of Result<Page<CommitNode>, AppError>
+  | MentionsFetched of Result<Page<CommitNode>, AppError>
+  | MentionsAppended of Result<Page<CommitNode>, AppError>
+  | OrgFeedSelected of OrgFeed
   | MoreCommits
   | FollowToggled
   | FollowDone of ProfileDetails * Result<unit, AppError>
+  | OrgFollowDone of OrganizationProfile * Result<unit, AppError>
   | ListToggled of FollowedList
   | ListFetched of FollowedList * Result<Page<User>, AppError>
   | ListAppended of FollowedList * Result<Page<User>, AppError>
@@ -66,8 +89,9 @@ type Msg =
   | ClockTicked of moment: DateTimeOffset
 
 /// What one repository tab needs from its host: the signed workers,
-/// the signed-in session, the handle, the zone, the shared clock, and
-/// the two intents the tab reports.
+/// the signed-in session, the handle, whether it is a user or
+/// organization, the zone, the shared clock, and the intents the tab
+/// reports.
 type Props<'env
   when 'env :> IProvideClock
   and 'env :> IProvideNonceSource
@@ -85,12 +109,15 @@ type Props<'env
   Env: 'env
   Session: SignedInSession
   Handle: string
+  Kind: RepoKind
   Zone: Zone
   Now: unit -> DateTimeOffset
   OnOpenCommit: Commit -> unit
   OnReply: Commit -> unit
   OnQuote: Commit -> unit
   OnOpenRepo: string -> unit
+  /// An organization handle on a card opens that organization's tab.
+  OnOpenOrg: string -> unit
   OnOpenGuild: string -> unit
   /// A share sends its recipient here: the frame opens the chat as a
   /// remote tab. The profile surface never shares, so the frame passes
@@ -111,8 +138,9 @@ val update: props: Props<'env> * msg: Msg * model: Model -> Model * Cmd<Msg>
 /// The tab's inlets from outside: the shared clock.
 val subscribe: props: Props<'env> * model: Model -> Sub<Msg>
 
-/// The tab's view: the identity header, the shields, the lists, the
-/// pinned README, the contributions, and the history rows.
+/// The tab's view: the identity header, the shields or organization
+/// controls, the lists, the pinned README, the contributions, and the
+/// history rows.
 val view:
   props: Props<'env> * model: IObservable<Model> * dispatch: Dispatch<Msg> ->
     Control

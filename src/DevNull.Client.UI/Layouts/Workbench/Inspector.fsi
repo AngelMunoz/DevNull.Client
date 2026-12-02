@@ -58,6 +58,7 @@ type Msg =
   | ParentWalked of commitId: string
   | ChildOpened of commitId: string
   | AuthorOpened of handle: string
+  | OrgOpened of handle: string
   | QuoteRequested of Commit
   | ReplyToggled of Commit
   | PollChoiceChanged of Commit * PollOption * chosen: bool
@@ -70,9 +71,9 @@ type Msg =
 /// What one inspector needs from its host: the protocol workers, the
 /// signed key file and viewer, the pastéis flag, the image cache, the
 /// clock ticks, the time zone, the host's parent, child, author,
-/// external, and quote sinks, and whether the reply composer takes
-/// focus when the checkout mounts. `CommitId` is the checkout: it never
-/// changes through a message.
+/// organization, external, and quote sinks, and whether the reply
+/// composer takes focus when the checkout mounts. `CommitId` is the
+/// checkout: it never changes through a message.
 type Props<'env
   when 'env :> IProvideClock
   and 'env :> IProvideNonceSource
@@ -99,6 +100,7 @@ type Props<'env
   OnCheckoutParent: string -> unit
   OnCheckoutChild: string -> unit
   OnOpenAuthor: string -> unit
+  OnOpenOrg: string -> unit
   OnOpenExternal: string -> unit
   OnQuote: Commit -> unit
   FocusComposer: bool

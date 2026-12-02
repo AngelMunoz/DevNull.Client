@@ -150,6 +150,7 @@ let props
   OnReplyRequested = sinks.Reply
   OnOpenThread = sinks.Open
   OnOpenRepo = ignore
+  OnOpenOrg = ignore
   OnOpenGuild = ignore
   OnShared = ignore
 }
@@ -291,6 +292,7 @@ let tests =
         Surface = surface
         Now = fun () -> DateTimeOffset(2026, 11, 12, 12, 0, 0, TimeSpan.Zero)
         OnOpenRepo = ignore
+        OnOpenOrg = ignore
         OnOpenGuild = ignore
         OnShared = ignore
       }

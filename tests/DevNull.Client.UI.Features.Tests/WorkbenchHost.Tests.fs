@@ -2,6 +2,8 @@ module DevNull.Client.UI.Tests.WorkbenchHostTests
 
 open System
 open System.Collections.Generic
+open Avalonia.Controls
+open Avalonia.VisualTree
 open Expecto
 open FSharp.Control.Reactive
 open MVUish.Avalonia
@@ -989,4 +991,397 @@ let tests =
         WorkbenchHost.update(props, WorkbenchHost.SessionChanged changed, model)
 
       Expect.equal model.UnreadCount 7 "the session count did not land"
+
+    testCaseAsync
+      "an organization ref mounts OrgRepo and switches cleanly with a same-handle user ref"
+      (async {
+        let orgAndUserApi =
+          FakeApi(fun request ->
+            if request.Target = "/api/v1/users/devnull" then
+              ok profileWithStatsJson
+            elif request.Target.StartsWith "/api/v1/users/devnull/commits" then
+              ok(commitsPageOf commitJson)
+            else
+              match
+                organizationAnswer(organizationMentionsPageJson, request)
+              with
+              | ValueSome answer -> answer
+              | ValueNone when request.Target.StartsWith "/api/v1/log/" ->
+                ok logPageJson
+              | ValueNone -> ok "{}")
+
+        let! (orgKind,
+              orgHandle,
+              orgLive,
+              userKind,
+              userHandle,
+              userLive,
+              remounted,
+              staleDisposed) =
+          probeUiAsync(fun () ->
+            let env = TestEnv(signedInStore(), orgAndUserApi :> IHttp)
+            let props = hostProps(env, WorkbenchSettings.initial)
+            let model, cmd = WorkbenchHost.init props
+            let model = runEngine(props, model, cmd)
+
+            let model, cmd =
+              WorkbenchHost.update(
+                props,
+                WorkbenchHost.RefSelected(Build.organization "devnull"),
+                model
+              )
+
+            let model = runEngine(props, model, cmd)
+            let orgChild = Option.get model.Repository
+
+            let staleFlag = ref false
+
+            let staleHandle =
+              System.Reactive.Disposables.Disposable.Create(fun () ->
+                staleFlag.Value <- true)
+
+            let model, _ =
+              WorkbenchHost.update(
+                props,
+                WorkbenchHost.RepositoryReady(
+                  RepositoryHome.UserRepo,
+                  "devnull",
+                  orgChild.View,
+                  staleHandle
+                ),
+                model
+              )
+
+            let model, cmd =
+              WorkbenchHost.update(
+                props,
+                WorkbenchHost.RefSelected(Build.repository "devnull"),
+                model
+              )
+
+            let model = runEngine(props, model, cmd)
+            let userChild = Option.get model.Repository
+
+            let remounted =
+              not(obj.ReferenceEquals(orgChild.Handle, userChild.Handle))
+
+            model.History |> Option.iter(fun child -> child.Handle.Dispose())
+            model.Inspector |> Option.iter(fun child -> child.Handle.Dispose())
+
+            model.Repository
+            |> Option.iter(fun child -> child.Handle.Dispose())
+
+            orgChild.Kind,
+            orgChild.RepositoryHandle,
+            1,
+            userChild.Kind,
+            userChild.RepositoryHandle,
+            model.LiveRepository,
+            remounted,
+            staleFlag.Value)
+
+        Expect.equal orgKind RepositoryHome.OrgRepo "org ref mounted OrgRepo"
+        Expect.equal orgHandle "devnull" "org handle"
+        Expect.equal orgLive 1 "one live repository program"
+        Expect.isTrue staleDisposed "stale UserRepo ready was disposed"
+
+        Expect.equal
+          userKind
+          RepositoryHome.UserRepo
+          "user ref mounted UserRepo"
+
+        Expect.equal userHandle "devnull" "same handle string as user"
+        Expect.equal userLive 1 "still one live repository program"
+        Expect.isTrue remounted "switching kind replaced the child handle"
+      })
+
+    testCaseAsync
+      "flyout OnOpenOrg, search /org/ navigation, and inspector OnOpenOrg mount OrgRepo"
+      (async {
+        let orgThreadJson =
+          sprintf
+            "{\"data\":%s,\"ancestors\":[],\"reply_participants\":[]}"
+            orgAuthorCommitJson
+
+        let orgHostApi() =
+          FakeApi(fun request ->
+            if request.Target.StartsWith "/api/v1/search/profiles" then
+              ok searchProfilesJson
+            elif request.Target.StartsWith "/api/v1/search/commits" then
+              ok """{"data":[]}"""
+            elif request.Target = "/api/v1/organizations/acme" then
+              ok searchOrgJson
+            elif
+              request.Target.StartsWith "/api/v1/organizations/acme/commits"
+            then
+              ok organizationCommitsPageJson
+            elif
+              request.Target.StartsWith "/api/v1/organizations/acme/mentions"
+            then
+              ok organizationMentionsEmptyPageJson
+            elif request.Target.StartsWith "/api/v1/commits/" then
+              if request.Target.Contains "/replies" then
+                ok repliesPageJson
+              else
+                ok orgThreadJson
+            else
+              match
+                organizationAnswer(organizationMentionsPageJson, request)
+              with
+              | ValueSome answer -> answer
+              | ValueNone when request.Target.StartsWith "/api/v1/log/" ->
+                ok orgAuthorLogPageJson
+              | ValueNone when
+                request.Target.StartsWith "/api/v1/scheduled-commits"
+                ->
+                ok emptyQueueJson
+              | ValueNone when request.Target.StartsWith "/api/v1/guilds" ->
+                ok """{"data":[]}"""
+              | ValueNone -> ok "{}")
+
+        let dispatcherOf(env: TestEnv) =
+          (env :> DevNull.Client.Env.IProvideDispatcher).Dispatcher
+
+        let textBlockHas(tb: TextBlock, label: string) =
+          tb.Text = label
+          || (Option.ofObj tb.Inlines
+              |> Option.exists(
+                Seq.exists(function
+                  | :? Avalonia.Controls.Documents.Run as run ->
+                    run.Text = label
+                  | _ -> false)
+              ))
+
+        let findButtonWithText(window: Window, label: string) =
+          window.GetVisualDescendants()
+          |> Seq.choose(function
+            | :? Button as b ->
+              let hasText =
+                b.GetVisualDescendants()
+                |> Seq.exists(function
+                  | :? TextBlock as tb -> textBlockHas(tb, label)
+                  | _ -> false)
+
+              if hasText then Some b else None
+            | _ -> None)
+          |> Seq.tryLast
+
+        let findButtonByName(window: Window, name: string) =
+          window.GetVisualDescendants()
+          |> Seq.tryPick(function
+            | :? Button as b when b.Name = name -> Some b
+            | _ -> None)
+
+        let hasOrgBadge(window: Window) =
+          window.GetVisualDescendants()
+          |> Seq.exists(function
+            | :? Border as b when b.Name = "OrgBadge" ->
+              match b.Child with
+              | :? TextBlock as tb -> tb.Text = "ORG"
+              | _ -> false
+            | _ -> false)
+
+        // 1. Flyout OnOpenOrg from a commit authored by an organization.
+        let flyoutApi = orgHostApi()
+        let flyoutStates = ResizeArray<string>()
+
+        let! window1, handle1 =
+          probeUiAsync(fun () ->
+            let env = TestEnv(signedInStore(), flyoutApi :> IHttp)
+
+            let props = {
+              hostProps(env, WorkbenchSettings.initial) with
+                  OnStateChanged = WorkbenchSettings.store >> flyoutStates.Add
+            }
+
+            let view, handle = WorkbenchHost.mount(dispatcherOf env, props)
+            let window = Window(Width = 1400.0, Height = 900.0, Content = view)
+            window.Show()
+            window, handle)
+
+        let! authorShown =
+          waitForAsync(
+            3000,
+            (fun () -> (findButtonWithText(window1, "DevNull")).IsSome),
+            id
+          )
+
+        Expect.isTrue authorShown "org author button rendered in history"
+
+        let! () =
+          onUiAsync(fun () ->
+            findButtonWithText(window1, "DevNull") |> Option.iter click)
+
+        let! flyoutMounted =
+          waitForAsync(3000, (fun () -> hasOrgBadge window1), id)
+
+        Expect.isTrue flyoutMounted "OrgRepo mounted from flyout"
+
+        let! repoVisible1 =
+          probeUiAsync(fun () ->
+            let visible =
+              window1.GetVisualDescendants()
+              |> Seq.tryPick(function
+                | :? ContentControl as c when c.Name = "RepositoryRegion" ->
+                  Some c.IsVisible
+                | _ -> None)
+              |> Option.defaultValue false
+
+            handle1.Dispose()
+            window1.Close()
+            visible)
+
+        Expect.isTrue repoVisible1 "RepositoryRegion visible for OrgRepo"
+
+        Expect.isTrue
+          (flyoutStates |> Seq.exists((=) "organization:devnull"))
+          "flyout persisted organization ref"
+
+        Expect.isTrue
+          (flyoutApi.Requests
+           |> List.exists(fun r -> r.Target = "/api/v1/organizations/devnull"))
+          "flyout fetched organization profile"
+
+        Expect.isFalse
+          (flyoutApi.Requests
+           |> List.exists(fun r -> r.Target.Contains "/api/v1/users/devnull"))
+          "flyout never fetched user profile for org"
+
+        // 2. Search palette /org/ navigation.
+        let searchNavApi = orgHostApi()
+        let searchStates = ResizeArray<string>()
+
+        let! window2, handle2 =
+          probeUiAsync(fun () ->
+            let env = TestEnv(signedInStore(), searchNavApi :> IHttp)
+
+            let props = {
+              hostProps(env, WorkbenchSettings.initial) with
+                  OnStateChanged = WorkbenchSettings.store >> searchStates.Add
+            }
+
+            let view, handle = WorkbenchHost.mount(dispatcherOf env, props)
+            let window = Window(Width = 1400.0, Height = 900.0, Content = view)
+            window.Show()
+            window, handle)
+
+        let! searchReady =
+          waitForAsync(
+            3000,
+            (fun () -> (findButtonByName(window2, "SearchEntry")).IsSome),
+            id
+          )
+
+        Expect.isTrue searchReady "search entry button rendered"
+
+        let! () =
+          onUiAsync(fun () ->
+            findButtonByName(window2, "SearchEntry") |> Option.iter click)
+
+        let findSearchBox() =
+          window2.GetVisualDescendants()
+          |> Seq.tryPick(function
+            | :? TextBox as tb when tb.Name = "SearchInput" -> Some tb
+            | _ -> None)
+
+        let! boxReady =
+          waitForAsync(3000, (fun () -> (findSearchBox()).IsSome), id)
+
+        Expect.isTrue boxReady "search palette input rendered"
+
+        let! () =
+          onUiAsync(fun () ->
+            findSearchBox() |> Option.iter(fun tb -> tb.Text <- "acme"))
+
+        let! acmeReady =
+          waitForAsync(
+            3000,
+            (fun () -> (findButtonWithText(window2, "Acme")).IsSome),
+            id
+          )
+
+        Expect.isTrue acmeReady "acme organization search result rendered"
+
+        let! () =
+          onUiAsync(fun () ->
+            findButtonWithText(window2, "Acme") |> Option.iter click)
+
+        let! orgRequested =
+          waitForAsync(
+            3000,
+            (fun () ->
+              searchNavApi.Requests
+              |> List.exists(fun r -> r.Target = "/api/v1/organizations/acme")),
+            id
+          )
+
+        Expect.isTrue orgRequested "OrgRepo mounted from /org/ search route"
+
+        let! () =
+          onUiAsync(fun () ->
+            handle2.Dispose()
+            window2.Close())
+
+        Expect.isTrue
+          (searchStates |> Seq.exists((=) "organization:acme"))
+          "search /org/ selected organization ref"
+
+        Expect.isFalse
+          (searchNavApi.Requests
+           |> List.exists(fun r -> r.Target.Contains "/api/v1/users/acme"))
+          "search /org/ never fetched user profile"
+
+        // 3. Inspector OnOpenOrg from a checked-out organization commit.
+        let inspectorApi = orgHostApi()
+        let openedAuthors = ResizeArray<string>()
+        let inspectorStates = ResizeArray<string>()
+
+        let! window3, handle3 =
+          probeUiAsync(fun () ->
+            let env = TestEnv(signedInStore(), inspectorApi :> IHttp)
+
+            let props = {
+              hostProps(env, WorkbenchSettings.parse("following|" + checkoutA)) with
+                  OnOpenAuthor = openedAuthors.Add
+                  OnStateChanged =
+                    WorkbenchSettings.store >> inspectorStates.Add
+            }
+
+            let view, handle = WorkbenchHost.mount(dispatcherOf env, props)
+            let window = Window(Width = 1400.0, Height = 900.0, Content = view)
+            window.Show()
+            window, handle)
+
+        let! inspectorReady =
+          waitForAsync(
+            3000,
+            (fun () -> (findButtonByName(window3, "InspectorAuthor")).IsSome),
+            id
+          )
+
+        Expect.isTrue inspectorReady "inspector org author button rendered"
+
+        let! () =
+          onUiAsync(fun () ->
+            findButtonByName(window3, "InspectorAuthor") |> Option.iter click)
+
+        let! inspectorMounted =
+          waitForAsync(3000, (fun () -> hasOrgBadge window3), id)
+
+        Expect.isTrue inspectorMounted "OrgRepo mounted from inspector"
+
+        let! () =
+          onUiAsync(fun () ->
+            handle3.Dispose()
+            window3.Close())
+
+        Expect.isEmpty
+          (openedAuthors |> Seq.toList)
+          "inspector did not call OnOpenAuthor"
+
+        Expect.isTrue
+          (inspectorStates
+           |> Seq.exists(fun s -> s.StartsWith "organization:devnull"))
+          "inspector navigated to organization ref"
+      })
   ]

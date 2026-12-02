@@ -38,6 +38,10 @@ module WorkbenchSettings =
         token.Substring("repository:".Length)
         |> parseHandle
         |> Option.map Build.repository
+      | _ when token.StartsWith("organization:", StringComparison.Ordinal) ->
+        token.Substring("organization:".Length)
+        |> parseHandle
+        |> Option.map Build.organization
       | _ -> None
 
   let parseCheckout(token: string) =

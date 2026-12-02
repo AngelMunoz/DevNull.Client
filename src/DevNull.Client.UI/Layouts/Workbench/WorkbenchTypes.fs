@@ -11,6 +11,7 @@ type Ref =
   | GuildsRef
   | GuildRef of handle: string
   | RepositoryRef of handle: string
+  | OrganizationRef of handle: string
 
 type HistorySource =
   | LogSource of LogKind
@@ -38,6 +39,7 @@ module Ref =
     | GuildsRef -> "Guilds"
     | GuildRef handle -> "#" + handle
     | RepositoryRef handle -> "@" + handle
+    | OrganizationRef handle -> "@" + handle
 
   let stored(ref: Ref) =
     match ref with
@@ -49,6 +51,7 @@ module Ref =
     | GuildsRef -> "guilds"
     | GuildRef handle -> "guild:" + handle
     | RepositoryRef handle -> "repository:" + handle
+    | OrganizationRef handle -> "organization:" + handle
 
   let log(ref: Ref) =
     match ref with
@@ -59,7 +62,8 @@ module Ref =
     | RemotesRef
     | GuildsRef
     | GuildRef _
-    | RepositoryRef _ -> None
+    | RepositoryRef _
+    | OrganizationRef _ -> None
 
   let source(ref: Ref) =
     match ref with
@@ -70,11 +74,17 @@ module Ref =
     | RemotesRef
     | GuildsRef
     | GuildRef _
-    | RepositoryRef _ -> None
+    | RepositoryRef _
+    | OrganizationRef _ -> None
 
   let repository(ref: Ref) =
     match ref with
     | RepositoryRef handle -> Some handle
+    | _ -> None
+
+  let organization(ref: Ref) =
+    match ref with
+    | OrganizationRef handle -> Some handle
     | _ -> None
 
   let notifications(ref: Ref) =
@@ -126,6 +136,8 @@ module Build =
   let guild(handle: string) : Ref = GuildRef handle
 
   let repository(handle: string) : Ref = RepositoryRef handle
+
+  let organization(handle: string) : Ref = OrganizationRef handle
 
   let state(ref: Ref, checkoutId: string option) : WorkbenchState = {
     Ref = ref

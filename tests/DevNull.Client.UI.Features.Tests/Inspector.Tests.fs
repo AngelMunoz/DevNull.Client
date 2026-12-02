@@ -1,6 +1,9 @@
 module DevNull.Client.UI.Tests.InspectorTests
 
 open System
+open System.Reactive.Subjects
+open Avalonia.Controls
+open Avalonia.VisualTree
 open Expecto
 open FSharp.Control.Reactive
 open MVUish.Avalonia
@@ -13,6 +16,7 @@ open DevNull.Client.Formatting
 open DevNull.Client.ImageCache
 open DevNull.Client.Workbench
 open DevNull.Client.UI.Tests.Fixtures
+open DevNull.Client.UI.Tests.Harness
 
 type WorkbenchEnv() =
 
@@ -92,6 +96,7 @@ type Sinks = {
   Parent: string -> unit
   Child: string -> unit
   Author: string -> unit
+  Org: string -> unit
   External: string -> unit
   Quote: Commit -> unit
 }
@@ -100,6 +105,7 @@ let noSinks: Sinks = {
   Parent = ignore
   Child = ignore
   Author = ignore
+  Org = ignore
   External = ignore
   Quote = ignore
 }
@@ -126,6 +132,7 @@ let props(env: WorkbenchEnv, sinks: Sinks) : Inspector.Props<WorkbenchEnv> = {
   OnCheckoutParent = sinks.Parent
   OnCheckoutChild = sinks.Child
   OnOpenAuthor = sinks.Author
+  OnOpenOrg = sinks.Org
   OnOpenExternal = sinks.External
   OnQuote = sinks.Quote
   OnClose = ignore
@@ -288,12 +295,14 @@ let tests =
       let walked = ResizeArray<string>()
       let children = ResizeArray<string>()
       let opened = ResizeArray<string>()
+      let orgs = ResizeArray<string>()
       let quoted = ResizeArray<Commit>()
 
       let sinks = {
         Parent = walked.Add
         Child = children.Add
         Author = opened.Add
+        Org = orgs.Add
         External = ignore
         Quote = quoted.Add
       }
@@ -323,11 +332,89 @@ let tests =
       run authorCmd
       Expect.equal (opened |> Seq.toList) [ "octocat" ] "the author sink"
 
+      let model, orgCmd =
+        Inspector.update(p, Inspector.OrgOpened "devnull", model)
+
+      run orgCmd
+      Expect.equal (orgs |> Seq.toList) [ "devnull" ] "the org sink"
+      Expect.equal (opened |> Seq.toList) [ "octocat" ] "author sink unchanged"
+
       let model, quoteCmd =
         Inspector.update(p, Inspector.QuoteRequested showPage.Commit, model)
 
       run quoteCmd
       Expect.equal (quoted |> Seq.toList) [ showPage.Commit ] "the quote sink"
+
+    testCaseAsync
+      "clicking an organization author opens the organization, not a user repository"
+      (async {
+        let orgCommit =
+          match CommitNode.decodePage organizationCommitsPageJson with
+          | Ok page ->
+            match page.Items with
+            | LiveCommit commit :: _ -> commit
+            | _ -> failwith "the canned org commits carry no live commit"
+          | Error failure ->
+            failwith $"the canned org commits never decoded: {failure.Message}"
+
+        let clickAuthorOf(commit: Commit) =
+          probeUiAsync(fun () ->
+            let authors = ResizeArray<string>()
+            let orgs = ResizeArray<string>()
+
+            let sinks = {
+              noSinks with
+                  Author = authors.Add
+                  Org = orgs.Add
+            }
+
+            let p, initial = initialModel sinks
+
+            let model, _ =
+              Inspector.update(
+                p,
+                Inspector.Shown(Ok { showPage with Commit = commit }),
+                initial
+              )
+
+            let subject = new BehaviorSubject<Inspector.Model>(model)
+
+            let dispatch(msg: Inspector.Msg) =
+              let _, cmd = Inspector.update(p, msg, subject.Value)
+              run cmd
+
+            let view =
+              Inspector.view
+                p
+                (subject :> IObservable<Inspector.Model>)
+                dispatch
+
+            let window = Window(Content = view)
+            window.Show()
+
+            let button =
+              window.GetVisualDescendants()
+              |> Seq.tryPick(function
+                | :? Button as b when b.Name = "InspectorAuthor" -> Some b
+                | _ -> None)
+
+            button |> Option.iter click
+            window.Close()
+            subject.Dispose()
+            button.IsSome, authors |> Seq.toList, orgs |> Seq.toList)
+
+        let! foundOrg, orgAuthors, orgHandles = clickAuthorOf orgCommit
+        Expect.isTrue foundOrg "org author button rendered"
+        Expect.equal orgHandles [ "devnull" ] "org author opened org sink"
+        Expect.isEmpty orgAuthors "org author did not open user author sink"
+
+        let! foundPerson, personAuthors, personOrgs =
+          clickAuthorOf showPage.Commit
+
+        Expect.isTrue foundPerson "person author button rendered"
+        Expect.equal personAuthors [ "octocat" ] "person author opened author"
+        Expect.isEmpty personOrgs "person author did not open org sink"
+      })
 
     testCase "the star and pastel actions mark the commit busy"
     <| fun () ->

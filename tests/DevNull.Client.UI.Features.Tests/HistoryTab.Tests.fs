@@ -135,6 +135,7 @@ let props(log: LogKind) : HistoryTab.Props<FakeEnv> = {
   OnReplyRequested = ignore
   OnQuoteRequested = ignore
   OnOpenRepo = ignore
+  OnOpenOrg = ignore
   OnOpenGuild = ignore
   OnFetch = ignore
   OnShared = ignore

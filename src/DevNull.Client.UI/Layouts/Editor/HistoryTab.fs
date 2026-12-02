@@ -63,6 +63,7 @@ type Props<'env
   OnReplyRequested: Commit -> unit
   OnQuoteRequested: Commit -> unit
   OnOpenRepo: string -> unit
+  OnOpenOrg: string -> unit
   OnOpenGuild: string -> unit
   OnShared: User -> unit
   OnFetch: Result<unit, string> -> unit
@@ -92,6 +93,7 @@ let cardsProps(props: Props<'env>) : EditorCards.Props<'env> = {
   Surface = EditorCards.Feed
   Now = props.Now
   OnOpenRepo = props.OnOpenRepo
+  OnOpenOrg = props.OnOpenOrg
   OnOpenGuild = props.OnOpenGuild
   OnShared = props.OnShared
 }

@@ -60,6 +60,58 @@ let tests =
         [ TabId.history ]
         "the repository tab did not close")
 
+    testCase "an organization tab is ordinary, distinct from repo, and closes"
+    <| fun () ->
+      let orgId = TabId.org "acme"
+      let repoId = TabId.repo "acme"
+      let org = EditorTab.org(orgId, "acme")
+
+      Expect.equal (TabId.key orgId) "org:acme" "the org key changed"
+      Expect.isTrue (TabId.isOrg orgId) "the org id did not read as org"
+      Expect.isFalse (TabId.isOrg repoId) "a repo id read as org"
+      Expect.isFalse (TabId.isRepo orgId) "an org id read as repo"
+
+      Expect.equal
+        (TabId.orgHandle orgId)
+        (Some "acme")
+        "the org id lost its handle"
+
+      Expect.equal
+        (TabId.orgHandle repoId)
+        None
+        "a repo id returned an org handle"
+
+      Expect.equal
+        (TabId.orgHandle TabId.history)
+        None
+        "history returned an org handle"
+
+      Expect.isFalse (EditorTab.isPinned org) "the org tab stayed pinned"
+      Expect.equal (EditorTab.title org) "@acme (org)" "the org title changed"
+
+      let opened =
+        EditorState.openTab(
+          org,
+          EditorState.openTab(
+            EditorTab.repo(repoId, "acme"),
+            EditorState.initial Following
+          )
+        )
+
+      let again = EditorState.openTab(EditorTab.org(orgId, "acme"), opened)
+
+      Expect.equal
+        (EditorState.tabs again |> List.length)
+        3
+        "the org tab either collided with repo or doubled"
+
+      let closed = EditorState.closeTab(orgId, again)
+
+      Expect.equal
+        (EditorState.tabs closed |> List.map EditorTab.id)
+        [ TabId.history; repoId ]
+        "the org tab did not close"
+
     testCase "guild tabs are ordinary and close" (fun () ->
       let directory = EditorTab.guilds
       let board = EditorTab.guild(TabId.guild "rust", "rust")

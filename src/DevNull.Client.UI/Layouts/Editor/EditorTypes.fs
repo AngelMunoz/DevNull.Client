@@ -24,6 +24,8 @@ module TabId =
 
   let repo(handle: string) = TabId("repo:" + handle)
 
+  let org(handle: string) = TabId("org:" + handle)
+
   let search(term: string) = TabId("search:" + term)
 
   let remote(target: ChatTarget) =
@@ -47,6 +49,11 @@ module TabId =
     if isGuild id then Some(key id |> _.Substring(6)) else None
 
   let isRepo id = key id |> _.StartsWith("repo:")
+
+  let isOrg id = key id |> _.StartsWith("org:")
+
+  let orgHandle id =
+    if isOrg id then Some(key id |> _.Substring(4)) else None
 
   let isSearch id = key id |> _.StartsWith("search:")
 
@@ -102,6 +109,8 @@ module EditorTab =
     }
 
   let repo(id: TabId, handle: string) = ordinary(id, $"@{handle} (repo)")
+
+  let org(id: TabId, handle: string) = ordinary(id, $"@{handle} (org)")
 
   let guilds = ordinary(TabId.guilds, "GUILDS")
 

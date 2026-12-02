@@ -108,6 +108,7 @@ type Props<'env
   Surface: Surface
   Now: unit -> DateTimeOffset
   OnOpenRepo: string -> unit
+  OnOpenOrg: string -> unit
   OnOpenGuild: string -> unit
   OnShared: User -> unit
 }
@@ -596,7 +597,7 @@ let row(args: RowArgs<'env>) : RowProps =
       ValueSome {
         Fetch = args.Props.Env.Profiles.Fetch
         OnOpen = args.Props.OnOpenRepo
-        OnOpenOrg = ignore
+        OnOpenOrg = args.Props.OnOpenOrg
         OnOpenGuild = args.Props.OnOpenGuild
         OnOpenTag = ignore
         Cache = args.Props.Env.ImageCache

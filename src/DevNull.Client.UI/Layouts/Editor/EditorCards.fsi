@@ -92,6 +92,8 @@ type Props<'env
   Surface: Surface
   Now: unit -> DateTimeOffset
   OnOpenRepo: string -> unit
+  /// An organization handle on a card opens that organization's tab.
+  OnOpenOrg: string -> unit
   /// A guild chip on a card opens that guild's board tab.
   OnOpenGuild: string -> unit
   /// A share sends its recipient here: the frame opens the chat as a

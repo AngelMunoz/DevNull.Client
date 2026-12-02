@@ -53,9 +53,10 @@ type ThreadChild = {
   Handle: IDisposable
 }
 
-/// One live repository home: the handle it shows, its center and
-/// people-list views, and the handle that ends it.
+/// One live repository home: the kind and handle it shows, its center
+/// and people-list views, and the handle that ends it.
 type RepositoryChild = {
+  Kind: RepositoryHome.RepoKind
   RepositoryHandle: string
   View: RepositoryHome.View
   Handle: IDisposable
@@ -261,6 +262,7 @@ type Msg =
     view: ThreadMode.View *
     handle: IDisposable
   | RepositoryReady of
+    kind: RepositoryHome.RepoKind *
     handle: string *
     view: RepositoryHome.View *
     lifetime: IDisposable

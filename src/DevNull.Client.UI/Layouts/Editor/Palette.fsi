@@ -54,8 +54,7 @@ type Props<'env
   OnOpenGuilds: unit -> unit
   /// Opens the create-guild dialog.
   OnNewGuild: unit -> unit
-  /// The editor has no organization tab; the callback keeps the route
-  /// explicit instead of dropping it in the adapter.
+  /// Opens an organization tab.
   OnOpenOrg: string -> unit
   /// The editor has no search-results tab; the callback keeps the route
   /// explicit instead of dropping it in the adapter.

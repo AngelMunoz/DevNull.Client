@@ -57,6 +57,7 @@ type Props<'env
   OnReply: Commit -> unit
   OnQuote: Commit -> unit
   OnOpenRepo: string -> unit
+  OnOpenOrg: string -> unit
   OnOpenGuild: string -> unit
   OnShared: User -> unit
 }
@@ -82,6 +83,7 @@ module State =
     Surface = EditorCards.Feed
     Now = props.Now
     OnOpenRepo = props.OnOpenRepo
+    OnOpenOrg = props.OnOpenOrg
     OnOpenGuild = props.OnOpenGuild
     OnShared = props.OnShared
   }
@@ -174,6 +176,27 @@ let peopleSection
     .Spacing(6.0)
     .Children([| heading "PEOPLE"; StackPanel().Spacing(4.0).Children(rows) |])
 
+let organizationsSection
+  (ctx: RowCtx, model: State.Model, onOpenOrg: string -> unit)
+  : Control =
+  match model.People with
+  | Some found when not found.Organizations.IsEmpty ->
+    let rows: Control array = [|
+      for org in found.Organizations ->
+        Button()
+          .Name($"SearchOrg-{org.Handle}")
+          .Classes(Theme.name Theme.CommitRow)
+          .Content(orgIdentity(ctx, org))
+          .OnClickHandler(fun _ _ -> onOpenOrg org.Handle)
+    |]
+
+    StackPanel()
+      .Spacing(6.0)
+      .Children(
+        [| heading "ORGANIZATIONS"; StackPanel().Spacing(4.0).Children(rows) |]
+      )
+  | _ -> Panel()
+
 let view
   (
     props: Props<'env>,
@@ -221,6 +244,8 @@ let view
               .Children([| people; status "Search is busy. Try again soon." |])
           | _ -> people
 
+        let orgs = organizationsSection(ctx, current, props.OnOpenOrg)
+
         let commitsHead: Control =
           match current.Commits with
           | None ->
@@ -251,6 +276,7 @@ let view
               .Text($"SEARCH / {props.Term}")
               .Classes(Theme.name Theme.Mono, Theme.name Theme.FgMuted),
             people,
+            orgs,
             commitsHead,
             error
           )

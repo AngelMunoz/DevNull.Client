@@ -62,6 +62,8 @@ type Props<'env
   OnReply: Commit -> unit
   OnQuote: Commit -> unit
   OnOpenRepo: string -> unit
+  /// An organization handle on a card opens that organization's tab.
+  OnOpenOrg: string -> unit
   /// A share sends its recipient here: the frame opens the chat as a
   /// remote tab. Runs on the UI thread.
   OnShared: User -> unit

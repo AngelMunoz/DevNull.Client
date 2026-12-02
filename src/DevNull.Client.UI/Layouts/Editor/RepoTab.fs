@@ -793,50 +793,33 @@ let chip(text: string, lane: Lane option) : Control =
 
 let levelChip(achievements: Achievements, lane: Lane option) : Control =
   chip($"Lv. {achievements.Level} · {achievements.Rank}", lane)
+    .Name("RepoLevel")
+
+let achievementsSummaryChip(achievements: Achievements) : Control =
+  let unlocked = achievements.Badges |> List.filter _.Unlocked |> List.length
+  let total = List.length achievements.Badges
+
+  let text =
+    if total > 0 then
+      $"{achievements.Xp} xp · {unlocked}/{total} badges"
+    else
+      $"{achievements.Xp} xp"
+
+  Border()
+    .Name("RepoAchievements")
+    .Classes(Theme.name Theme.Chip)
+    .Padding(8.0, 2.0, 8.0, 2.0)
+    .VerticalAlignment(VerticalAlignment.Center)
+    .Child(
+      TextBlock()
+        .Classes(Theme.name Theme.Mono, Theme.name Theme.FgMuted)
+        .FontSize(11.0)
+        .Text(text)
+    )
 
 let streakChip(streaks: Streaks, lane: Lane option) : Control =
   chip($"streak {streaks.Current} · longest {streaks.Longest}", lane)
-
-let badgeChip(badge: Badge, lane: Lane option) : Control =
-  let progress = max 0 badge.Progress
-  let target = max 1 badge.Target
-
-  let status =
-    if badge.Unlocked then
-      $"unlocked · {progress}/{target}"
-    else
-      $"{progress}/{target}"
-
-  let bar =
-    ProgressBar()
-      .Minimum(0.0)
-      .Maximum(float target)
-      .Value(float progress)
-      .Height(4.0)
-
-  let body =
-    StackPanel()
-      .Spacing(2.0)
-      .Children(
-        TextBlock().Text(badge.Icon).Classes(Theme.name Theme.Mono),
-        TextBlock().Text(badge.Name).Classes(Theme.name Theme.Subtitle),
-        TextBlock()
-          .Text(status)
-          .Classes(Theme.name Theme.Mono, Theme.name Theme.Muted),
-        bar
-      )
-
-  let shield =
-    Border()
-      .Name($"RepoBadge-{badge.Id}")
-      .Classes(Theme.name Theme.Chip)
-      .Padding(8.0, 4.0, 8.0, 4.0)
-      .Child(body)
-
-  if badge.Unlocked then
-    Theme.laneBorder(shield, lane)
-
-  shield
+    .Name("RepoStreak")
 
 let shieldsView(details: ProfileDetails) : Control =
   let lane = details.Profile.Lane
@@ -844,24 +827,24 @@ let shieldsView(details: ProfileDetails) : Control =
   let chips: Control array = [|
     match details.Achievements with
     | Some achievements ->
-      yield levelChip(achievements, lane)
-
-      for badge in achievements.Badges do
-        yield badgeChip(badge, lane)
+      levelChip(achievements, lane)
+      achievementsSummaryChip achievements
     | None -> ()
 
     match details.Streaks with
-    | Some streaks -> yield streakChip(streaks, lane)
+    | Some streaks -> streakChip(streaks, lane)
     | None -> ()
   |]
 
   if Array.isEmpty chips then
     Panel()
   else
-    let wrapped =
-      WrapPanel().Orientation(Orientation.Horizontal).Children(chips)
-
-    wrapped.Classes(Theme.name Theme.SurfaceBack).Margin(0.0, 2.0, 0.0, 2.0)
+    WrapPanel()
+      .Orientation(Orientation.Horizontal)
+      .ItemSpacing(8.0)
+      .LineSpacing(6.0)
+      .Margin(0.0, 2.0, 0.0, 2.0)
+      .Children(chips)
 
 let activityView(activity: Activity, lane: Lane option) : Control =
   let caption =

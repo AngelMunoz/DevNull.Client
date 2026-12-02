@@ -26,6 +26,10 @@ let textOf(root: Control, name: string) : string =
   |> Option.bind(fun control ->
     match control with
     | :? TextBlock as block -> Some block.Text
+    | :? Border as border ->
+      match border.Child with
+      | :? TextBlock as block -> Some block.Text
+      | _ -> None
     | :? Button as button ->
       match button.Content with
       | :? string as text -> Some text
@@ -143,14 +147,50 @@ let tests =
 
         Expect.isTrue readme "the pinned README never rendered"
 
-        let! badge =
+        let! level =
           waitForAsync(
             8000,
-            (fun () -> window),
-            fun root -> visible(root, "RepoBadge-b1")
+            (fun () ->
+              if visible(window, "RepoLevel") then
+                textOf(window, "RepoLevel")
+              else
+                ""),
+            fun text -> text = "Lv. 3 · Wizard"
           )
 
-        Expect.isTrue badge "the shield row never rendered"
+        Expect.isTrue level "the level chip never rendered"
+
+        let! achievements =
+          waitForAsync(
+            8000,
+            (fun () ->
+              if visible(window, "RepoAchievements") then
+                textOf(window, "RepoAchievements")
+              else
+                ""),
+            fun text -> text = "1234 xp · 1/1 badges"
+          )
+
+        Expect.isTrue
+          achievements
+          "the achievements summary chip never rendered"
+
+        let! streak =
+          waitForAsync(
+            8000,
+            (fun () ->
+              if visible(window, "RepoStreak") then
+                textOf(window, "RepoStreak")
+              else
+                ""),
+            fun text -> text = "streak 3 · longest 12"
+          )
+
+        Expect.isTrue streak "the streak chip never rendered"
+
+        let! badgeCard = probeUiAsync(fun () -> visible(window, "RepoBadge-b1"))
+
+        Expect.isFalse badgeCard "a per-badge card rendered in the header"
 
         let! scale =
           waitForAsync(

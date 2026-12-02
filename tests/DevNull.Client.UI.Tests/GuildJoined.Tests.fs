@@ -3,9 +3,11 @@ module DevNull.Client.UI.Tests.GuildJoinedTests
 open System
 open Avalonia
 open Avalonia.Controls
+open Avalonia.Layout
 open Avalonia.VisualTree
 open Expecto
 
+open DevNull.Client.Components
 open DevNull.Client.Core.ApiTypes
 open DevNull.Client.Core.Http
 open DevNull.Client.GuildBoard
@@ -410,5 +412,254 @@ let tests =
           "clicking #rust badge did not open the guild board"
 
         do! onUiAsync(fun () -> window.Close())
+      })
+
+    testCaseAsync
+      "Website sidebar insets controls in expanded and compact rail modes and centers collapsed joined guild icons"
+      (async {
+        let api = joinedGuildsApi()
+        let! window = startShell(signedInStore(), api :> IHttp)
+
+        let! rustShown = seesVisible(window, "Rustaceans")
+        Expect.isTrue rustShown "Rustaceans row never appeared"
+
+        let boundsIn(pane: Control, child: Control) =
+          child.TranslatePoint(Point(0.0, 0.0), pane)
+          |> Option.ofNullable
+          |> Option.map(fun origin ->
+            origin.X, origin.X + child.Bounds.Width, pane.Bounds.Width)
+
+        let! expandedMetrics =
+          probeUiAsync(fun () ->
+            match
+              controlByName(window, "SidebarPane"),
+              controlByName(window, "NavCommitButton"),
+              controlByName(window, "JoinedGuildRow_rust")
+            with
+            | Some pane, Some commit, Some guildRow ->
+              Some(boundsIn(pane, commit), boundsIn(pane, guildRow))
+            | _ -> None)
+
+        match expandedMetrics with
+        | Some(Some(commitLeft, commitRight, paneWidth),
+               Some(guildLeft, guildRight, _)) ->
+          Expect.isGreaterThanOrEqual
+            commitLeft
+            10.0
+            "expanded NavCommitButton should be inset from the left edge of SidebarPane"
+
+          Expect.isLessThanOrEqual
+            commitRight
+            (paneWidth - 10.0)
+            "expanded NavCommitButton should be inset from the right edge of SidebarPane"
+
+          Expect.isGreaterThanOrEqual
+            guildLeft
+            10.0
+            "expanded JoinedGuildRow_rust should be inset from the left edge of SidebarPane"
+
+          Expect.isLessThanOrEqual
+            guildRight
+            (paneWidth - 10.0)
+            "expanded JoinedGuildRow_rust should be inset from the right edge of SidebarPane"
+        | _ ->
+          failtest
+            "could not measure expanded sidebar controls inside SidebarPane"
+
+        do! onUiAsync(fun () -> window.Width <- 900.0)
+        do! settleAsync()
+
+        let! railReady =
+          waitForAsync(
+            5000,
+            (fun () -> controlByName(window, "SidebarPane")),
+            Option.exists(fun pane ->
+              pane.Bounds.Width > 0.0 && pane.Bounds.Width <= 82.0)
+          )
+
+        Expect.isTrue railReady "SidebarPane never narrowed to compact rail"
+        do! pumpAsync()
+
+        let! compactMetrics =
+          probeUiAsync(fun () ->
+            match
+              controlByName(window, "SidebarPane"),
+              controlByName(window, "NavCommitButton"),
+              controlByName(window, "JoinedGuildRow_rust"),
+              controlByName(window, "JoinedGuildIcon_rust"),
+              controlByName(window, "JoinedGuildBadge_rust"),
+              controlByName(window, "JoinedGuildDot_rust")
+            with
+            | Some pane,
+              Some commit,
+              Some guildRow,
+              Some guildIcon,
+              Some badge,
+              Some dot ->
+              let iconInRow =
+                guildIcon.TranslatePoint(Point(0.0, 0.0), guildRow)
+                |> Option.ofNullable
+                |> Option.map(fun origin ->
+                  origin.X + guildIcon.Bounds.Width / 2.0,
+                  guildRow.Bounds.Width / 2.0)
+
+              Some(
+                boundsIn(pane, commit),
+                boundsIn(pane, guildRow),
+                iconInRow,
+                badge.IsVisible,
+                dot.IsVisible
+              )
+            | _ -> None)
+
+        match compactMetrics with
+        | Some(Some(commitLeft, commitRight, paneWidth),
+               Some(guildLeft, guildRight, _),
+               Some(iconCenterX, rowCenterX),
+               inlineBadgeVisible,
+               compactDotVisible) ->
+          Expect.isGreaterThanOrEqual
+            commitLeft
+            10.0
+            "compact NavCommitButton should be inset from the left edge of SidebarPane"
+
+          Expect.isLessThanOrEqual
+            commitRight
+            (paneWidth - 10.0)
+            "compact NavCommitButton should be inset from the right edge of SidebarPane"
+
+          Expect.isGreaterThanOrEqual
+            guildLeft
+            10.0
+            "compact JoinedGuildRow_rust should be inset from the left edge of SidebarPane"
+
+          Expect.isLessThanOrEqual
+            guildRight
+            (paneWidth - 10.0)
+            "compact JoinedGuildRow_rust should be inset from the right edge of SidebarPane"
+
+          Expect.isLessThanOrEqual
+            (abs(iconCenterX - rowCenterX))
+            2.0
+            $"compact JoinedGuildIcon_rust should be centered in its row (icon center {iconCenterX}, row center {rowCenterX})"
+
+          Expect.isFalse
+            inlineBadgeVisible
+            "compact mode should hide the inline missed-commits badge"
+
+          Expect.isTrue
+            compactDotVisible
+            "compact mode should show the overlay missed-commits dot"
+        | _ ->
+          failtest
+            "could not measure compact sidebar controls inside SidebarPane"
+
+        do! onUiAsync(fun () -> window.Close())
+      })
+
+    testCaseAsync
+      "ProfileCard.stats wraps cleanly without horizontal clipping at 272px width"
+      (async {
+        let makeProfile
+          (commits: int, following: int, followers: int)
+          : Profile = {
+          User = {
+            Id = "user-stats"
+            Handle = "octocat"
+            Name = "Octocat"
+            AvatarUrl = None
+            Bio = None
+            Lane = None
+            CommitsCount = Some commits
+            FollowersCount = Some followers
+            FollowingCount = Some following
+            FollowedByFollowingCount = None
+            IsFollowed = None
+            FollowsYou = None
+            Live = None
+          }
+          Bio = None
+          Company = None
+          Location = None
+          Website = None
+          GithubUrl = "https://github.com/octocat"
+          HtmlUrl = "https://dev-null.sh/@octocat"
+          FeedUrl = "https://dev-null.sh/@octocat.atom"
+          CreatedAt = DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero)
+          CommitsCount = Some commits
+          FollowersCount = Some followers
+          FollowingCount = Some following
+          Lane = None
+          BioProfiles = Map.empty
+        }
+
+        let measureAt272(commits: int, following: int, followers: int) = async {
+          let! window, host, stats =
+            probeUiAsync(fun () ->
+              let stats =
+                ProfileCard.stats(makeProfile(commits, following, followers))
+
+              let host =
+                Border(
+                  Width = 272.0,
+                  HorizontalAlignment = HorizontalAlignment.Left,
+                  VerticalAlignment = VerticalAlignment.Top,
+                  Child = stats
+                )
+
+              let window =
+                Window(Width = 320.0, Height = 200.0, Content = host)
+
+              window.Show()
+              window, host, stats)
+
+          do! pumpAsync()
+
+          let! desiredWidth, maxRight =
+            probeUiAsync(fun () ->
+              let rights =
+                stats.GetVisualDescendants()
+                |> Seq.choose(function
+                  | :? TextBlock as block when block.IsEffectivelyVisible ->
+                    block.TranslatePoint(Point(0.0, 0.0), host)
+                    |> Option.ofNullable
+                    |> Option.map(fun origin -> origin.X + block.Bounds.Width)
+                  | _ -> None)
+                |> Seq.toList
+
+              let widest =
+                match rights with
+                | [] -> 0.0
+                | values -> List.max values
+
+              stats.DesiredSize.Width, widest)
+
+          do! onUiAsync(fun () -> window.Close())
+          return desiredWidth, maxRight
+        }
+
+        let! desired3, maxRight3 = measureAt272(345, 123, 456)
+
+        Expect.isLessThanOrEqual
+          desired3
+          272.5
+          $"3-digit ProfileCard.stats desired width {desired3} exceeded 272px"
+
+        Expect.isLessThanOrEqual
+          maxRight3
+          272.5
+          $"3-digit ProfileCard.stats rightmost text {maxRight3} clipped past 272px"
+
+        let! desired5, maxRight5 = measureAt272(12345, 6789, 9876)
+
+        Expect.isLessThanOrEqual
+          desired5
+          272.5
+          $"5-digit ProfileCard.stats desired width {desired5} exceeded 272px"
+
+        Expect.isLessThanOrEqual
+          maxRight5
+          272.5
+          $"5-digit ProfileCard.stats rightmost text {maxRight5} clipped past 272px"
       })
   ]

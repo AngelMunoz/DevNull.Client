@@ -484,7 +484,6 @@ let joinedGuildRow(context: JoinedGuildContext, guild: JoinedGuild) : Control =
     Button()
       .Name($"JoinedGuildRow_{guild.Handle}")
       .Classes(Theme.name Theme.NavItem)
-      .HorizontalContentAlignment(HorizontalAlignment.Stretch)
       .OnClickHandler(fun _ _ ->
         context.Navigate("/guilds/" + Uri.EscapeDataString guild.Handle))
 
@@ -525,6 +524,29 @@ let joinedGuildRow(context: JoinedGuildContext, guild: JoinedGuild) : Control =
 
   let compact = context.Compact |> scoped |> Slices.share
 
+  let alignment =
+    compact
+    |> Observable.map(fun isCompact ->
+      if isCompact then
+        HorizontalAlignment.Center
+      else
+        HorizontalAlignment.Stretch)
+    |> Observable.distinctUntilChanged
+    |> scoped
+    |> Slices.share
+
+  let inlineBadgeVisible =
+    Observable.combineLatest missed compact
+    |> Observable.map(fun (count, isCompact) -> count > 0 && not isCompact)
+    |> Observable.distinctUntilChanged
+    |> scoped
+
+  let compactDotVisible =
+    Observable.combineLatest missed compact
+    |> Observable.map(fun (count, isCompact) -> count > 0 && isCompact)
+    |> Observable.distinctUntilChanged
+    |> scoped
+
   let badge =
     Border()
       .Name($"JoinedGuildBadge_{guild.Handle}")
@@ -535,7 +557,7 @@ let joinedGuildRow(context: JoinedGuildContext, guild: JoinedGuild) : Control =
       .Padding(5.0, 0.0, 5.0, 0.0)
       .VerticalAlignment(VerticalAlignment.Center)
       .HorizontalAlignment(HorizontalAlignment.Right)
-      .IsVisible(missed |> Observable.map(fun count -> count > 0))
+      .IsVisible(inlineBadgeVisible)
       .Child(
         TextBlock()
           .Classes(Theme.name Theme.Mono, Theme.name Theme.FgOnAccent)
@@ -545,8 +567,24 @@ let joinedGuildRow(context: JoinedGuildContext, guild: JoinedGuild) : Control =
           .Text(missed |> Observable.map formatMissed)
       )
 
+  let compactDot =
+    Border()
+      .Name($"JoinedGuildDot_{guild.Handle}")
+      .Classes(Theme.name Theme.AccentBack)
+      .Width(7.0)
+      .Height(7.0)
+      .CornerRadius(3.5)
+      .HorizontalAlignment(HorizontalAlignment.Right)
+      .VerticalAlignment(VerticalAlignment.Top)
+      .Margin(0.0, -2.0, -2.0, 0.0)
+      .IsVisible(compactDotVisible)
+
   let icon =
-    joinedGuildIcon(context.Images, guild)
+    Panel()
+      .Name($"JoinedGuildIcon_{guild.Handle}")
+      .Width(18.0)
+      .Height(18.0)
+      .VerticalAlignment(VerticalAlignment.Center)
       .Margin(
         compact
         |> Observable.map(fun isCompact ->
@@ -555,6 +593,7 @@ let joinedGuildRow(context: JoinedGuildContext, guild: JoinedGuild) : Control =
           else
             Thickness(0.0, 0.0, 10.0, 0.0))
       )
+      .Children(joinedGuildIcon(context.Images, guild), compactDot)
 
   let name =
     TextBlock()
@@ -566,7 +605,7 @@ let joinedGuildRow(context: JoinedGuildContext, guild: JoinedGuild) : Control =
 
   let rowGrid = Grid()
   rowGrid.ColumnDefinitions <- ColumnDefinitions("Auto,*,Auto")
-  rowGrid.HorizontalAlignment <- HorizontalAlignment.Stretch
+  rowGrid.HorizontalAlignment(alignment) |> ignore
 
   rowGrid.Children(
     icon.Column(0),
@@ -575,6 +614,7 @@ let joinedGuildRow(context: JoinedGuildContext, guild: JoinedGuild) : Control =
   )
   |> ignore
 
+  button.HorizontalContentAlignment(alignment) |> ignore
   button.Content <- rowGrid
   ToolTip.SetTip(button, guild.Name)
 
@@ -633,10 +673,16 @@ let sidebar(props: SidebarProps) : Control =
 
   // The header clears the drag band the shell lays over the top strip;
   // the site's own py-6 keeps the same rhythm below it.
+  let headerMargin =
+    props.Compact
+    |> Observable.map(fun isCompact ->
+      if isCompact then
+        Thickness(0.0, Theme.bandHeight + 12.0, 0.0, 24.0)
+      else
+        Thickness(12.0, Theme.bandHeight + 12.0, 12.0, 24.0))
+
   let header =
-    StackPanel()
-      .Margin(Thickness(14.0, Theme.bandHeight + 12.0, 14.0, 24.0))
-      .Children(mark, wordmark, tagline)
+    StackPanel().Margin(headerMargin).Children(mark, wordmark, tagline)
 
   let commitButton =
     Button()
@@ -754,7 +800,7 @@ let sidebar(props: SidebarProps) : Control =
     Border()
       .Classes(Theme.name Theme.Hairline)
       .BorderThickness(Thickness(0.0, 1.0, 0.0, 0.0))
-      .Margin(14.0, 8.0, 14.0, 8.0)
+      .Margin(0.0, 8.0, 0.0, 8.0)
       .IsVisible(hasJoinedGuilds)
 
   let guildsHeading =
@@ -762,7 +808,7 @@ let sidebar(props: SidebarProps) : Control =
       .Name("YourGuildsHeading")
       .Classes(Theme.name Theme.Mono, Theme.name Theme.FgMuted)
       .FontSize(11.0)
-      .Margin(16.0, 2.0, 14.0, 4.0)
+      .Margin(16.0, 2.0, 0.0, 4.0)
       .Text("Your guilds")
       .IsVisible(guildsHeaderVisible)
 
@@ -786,20 +832,24 @@ let sidebar(props: SidebarProps) : Control =
   }
 
   let navList =
-    Feed.view {
-      Header = ValueSome(StackPanel().Children(navChildren))
-      Items = props.JoinedGuilds
-      KeyOf = fun guild -> guild.Handle
-      Row = fun guild -> joinedGuildRow(guildContext, guild)
-      Footer = ValueNone
-      HasMore = Observable.single false
-      ScrollTo = ValueNone
-      Ride = false
-      Restore = ValueNone
-      OnScroll = ValueNone
-      OnRide = ValueNone
-      OnNeedMore = ValueNone
-    }
+    Feed
+      .view(
+        {
+          Header = ValueSome(StackPanel().Spacing(2.0).Children(navChildren))
+          Items = props.JoinedGuilds
+          KeyOf = fun guild -> guild.Handle
+          Row = fun guild -> joinedGuildRow(guildContext, guild)
+          Footer = ValueNone
+          HasMore = Observable.single false
+          ScrollTo = ValueNone
+          Ride = false
+          Restore = ValueNone
+          OnScroll = ValueNone
+          OnRide = ValueNone
+          OnNeedMore = ValueNone
+        }
+      )
+      .Padding(Thickness(14.0, 0.0, 14.0, 0.0))
 
   // The rail keeps the footer's full width: the old page margin plus
   // the nav row padding clipped the 36px avatar.

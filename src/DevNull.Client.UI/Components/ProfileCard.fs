@@ -139,9 +139,10 @@ let identityHead
     )
 
 let stats(profile: Profile) : Control =
-  StackPanel()
+  WrapPanel()
     .Orientation(Orientation.Horizontal)
-    .Spacing(16.0)
+    .ItemSpacing(12.0)
+    .LineSpacing(4.0)
     .Children(
       statRow(profile.CommitsCount |> Option.defaultValue 0, "commits"),
       statRow(profile.FollowingCount |> Option.defaultValue 0, "following"),

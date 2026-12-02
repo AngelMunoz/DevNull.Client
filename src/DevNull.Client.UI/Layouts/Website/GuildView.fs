@@ -168,8 +168,10 @@ module State =
 
       let cmd =
         if shouldMark then
-          props.JoinedGuilds.ClearMissed props.Handle
-          Cmd.OfAsync.perform markBoardRead props MarkReadDone
+          Cmd.batch [
+            Cmd.ofAction(fun () -> props.JoinedGuilds.ClearMissed props.Handle)
+            Cmd.OfAsync.perform markBoardRead props MarkReadDone
+          ]
         else
           Cmd.none
 
@@ -590,7 +592,9 @@ let view
       )
     Items =
       model
-      |> Observable.map(fun current -> rowsOf(current.Board, current.ReadFrom))
+      |> Observable.map(fun current -> current.Board, current.ReadFrom)
+      |> Observable.distinctUntilChanged
+      |> Observable.map rowsOf
       |> Observable.distinctUntilChanged
     KeyOf = rowId
     Row = row

@@ -1364,25 +1364,23 @@ let mount(props: Props<'env>) : Mount =
     let userId = entry.Session.User.Id
 
     asyncEx {
-      let! outcome = Guilds.joined(env, { KeyFile = entry.KeyFile })
-
-      if not joinedCts.IsCancellationRequested then
-        match outcome with
-        | Ok list ->
-          env.Dispatcher.Post(
-            (fun () ->
-              if
-                not joinedCts.IsCancellationRequested
-                && userKey session.Current = userId
-              then
-                joinedGuilds.OnNext list),
-            DispatcherPriority.Default
-          )
-        | Error error ->
-          log.LogDebug(
-            "Joined guilds did not load: {Error}",
-            bounded 300 (describe error)
-          )
+      match! Guilds.joined(env, { KeyFile = entry.KeyFile }) with
+      | _ when joinedCts.IsCancellationRequested -> ()
+      | Ok list ->
+        env.Dispatcher.Post(
+          (fun () ->
+            if
+              not joinedCts.IsCancellationRequested
+              && userKey session.Current = userId
+            then
+              joinedGuilds.OnNext list),
+          DispatcherPriority.Default
+        )
+      | Error error ->
+        log.LogDebug(
+          "Joined guilds did not load: {Error}",
+          bounded 300 (describe error)
+        )
     }
     |> fun work -> Async.Start(work, joinedCts.Token)
 

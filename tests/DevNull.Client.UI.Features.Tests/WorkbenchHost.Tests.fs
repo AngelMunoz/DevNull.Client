@@ -537,7 +537,13 @@ let tests =
         WorkbenchSettings.parse "scheduled" |> WorkbenchState.refOf
 
       let row =
-        WorkbenchChrome.rows(0, loaded.Staging.Queue.Total, 0, None)
+        WorkbenchChrome.rows {
+          Saved = 0
+          Scheduled = loaded.Staging.Queue.Total
+          Unread = 0
+          Remotes = None
+          GuildMissed = 0
+        }
         |> List.find(fun entry -> entry.Ref = scheduled)
 
       Expect.equal

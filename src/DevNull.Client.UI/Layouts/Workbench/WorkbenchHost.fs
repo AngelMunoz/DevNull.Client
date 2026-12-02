@@ -27,6 +27,7 @@ open DevNull.Client.Core.Http
 open DevNull.Client.Env
 open DevNull.Client.Errors
 open DevNull.Client.Formatting
+open DevNull.Client.GuildBoard
 open DevNull.Client.ImageCache
 open DevNull.Client.LastVisitStore
 open DevNull.Client.Natives
@@ -77,9 +78,10 @@ type GuildRegistryChild = { View: Control; Handle: IDisposable }
 
 type GuildChild = {
   GuildHandle: string
-  View: Control
+  View: GuildHome.View
   Handle: IDisposable
   Refresh: unit -> unit
+  SetJoined: JoinedGuild list -> unit
 }
 
 type RemotesChild = {
@@ -108,7 +110,11 @@ type Model = {
   Notifications: NotificationsChild option
   GuildRegistry: GuildRegistryChild option
   Guild: GuildChild option
+  GuildMembersOpen: bool
   GuildRow: Guild option
+  JoinedGuilds: JoinedGuild list
+  GuildFormOpen: GuildFormDialog.FormMode option
+  GuildReportOpen: string option
   SearchPalette: SearchPaletteChild option
   Search: SearchChild option
   SearchTerm: string option
@@ -176,11 +182,22 @@ type Msg =
   | GuildRegistryStopped
   | GuildReady of
     handle: string *
-    view: Control *
+    view: GuildHome.View *
     refresh: (unit -> unit) *
+    setJoined: (JoinedGuild list -> unit) *
     lifetime: IDisposable
   | GuildStopped
   | GuildReported of report: GuildHome.Report
+  | GuildMembersChanged of open': bool
+  | JoinedGuildsRequested
+  | JoinedGuildsFetched of Result<JoinedGuild list, AppError>
+  | GuildMissedCleared of handle: string
+  | GuildFormOpened of mode: GuildFormDialog.FormMode
+  | GuildFormClosed
+  | GuildFormSaved of guild: Guild
+  | GuildFormPending of message: string
+  | GuildReportOpened of handle: string
+  | GuildReportClosed
   | StageToGuild of handle: string
   | RemotesReady of mount: RemotesMount.Mount * handle: IDisposable
   | RemotesStopped
@@ -473,8 +490,6 @@ type NotificationsStart = { KeyFile: string }
 [<Struct>]
 type GuildRegistryStart = { Session: SignedInSession option }
 
-/// The guild board child's start: the guild's handle, the signed
-/// session, the signed key file and viewer, and the pastéis flag.
 [<Struct>]
 type GuildStart = {
   Handle: string
@@ -482,12 +497,12 @@ type GuildStart = {
   KeyFile: string
   ViewerId: string
   Pasteis: bool
+  JoinedGuilds: JoinedGuild list
 }
 
 [<Struct>]
 type SearchPaletteStart = { KeyFile: string }
 
-/// The remotes child's start: the signed-in session the mount reads.
 [<Struct>]
 type RemotesStart = { Session: SignedInSession }
 
@@ -540,6 +555,16 @@ let fetchQueue(props: Props<'env>) : Async<Result<ScheduledPage, AppError>> =
     {
       KeyFile = (sessionData props).KeyFile
       Page = 1
+    }
+  )
+
+let fetchJoinedGuilds
+  (props: Props<'env>)
+  : Async<Result<JoinedGuild list, AppError>> =
+  Guilds.joined(
+    props.Env,
+    {
+      KeyFile = (sessionData props).KeyFile
     }
   )
 
@@ -937,6 +962,8 @@ let startGuildRegistry
     Session = start.Session
     Images = props.Images
     OnOpen = fun handle -> dispatch(RefSelected(Build.guild handle))
+    OnCreate = fun () -> dispatch(GuildFormOpened GuildFormDialog.Create)
+    OnChanged = fun () -> dispatch JoinedGuildsRequested
   }
 
   let view, rawHandle =
@@ -951,6 +978,7 @@ let startGuild
   (props: Props<'env>, dispatch: Msg -> unit, start: GuildStart)
   : GuildChild =
   let refresh = new System.Reactive.Subjects.Subject<unit>()
+  let joined = ref start.JoinedGuilds
 
   let childProps: GuildHome.Props<'env> = {
     Env = props.Env
@@ -961,11 +989,24 @@ let startGuild
     Pasteis = start.Pasteis
     Images = props.Images
     Flyout = flyoutOf(props, dispatch)
+    JoinedGuilds = {
+      ReadFrom = fun handle -> GuildBoard.readFrom(joined.Value, handle)
+      ClearMissed = fun handle -> dispatch(GuildMissedCleared handle)
+      Refresh = fun () -> dispatch JoinedGuildsRequested
+    }
     Now = props.Now
     Refresh = refresh :> IObservable<unit>
     Zone = props.Zone
     OnOpenExternal = fun url -> dispatch(OpenExternal url)
     OnOpened = fun commit -> dispatch(CheckoutSet(Some commit.Id))
+    OnOpenThread = fun commit -> dispatch(OpenThread commit.Id)
+    OnOpenRepository =
+      fun handle -> dispatch(RefSelected(Build.repository handle))
+    OnMembersChanged = fun open' -> dispatch(GuildMembersChanged open')
+    OnEdit = fun guild -> dispatch(GuildFormOpened(GuildFormDialog.Edit guild))
+    OnClaim =
+      fun handle -> dispatch(GuildFormOpened(GuildFormDialog.Claim handle))
+    OnReportGuild = fun handle -> dispatch(GuildReportOpened handle)
     OnReply = fun commit -> dispatch(ReplyRequested commit.Id)
     OnQuote = fun commit -> dispatch(Quote commit)
     OnStage = fun handle -> dispatch(StageToGuild handle)
@@ -976,11 +1017,18 @@ let startGuild
   let view, rawHandle =
     Programs.runPage(props.Env.Dispatcher, GuildHome.program childProps)
 
+  let lifetime =
+    Disposable.Create(fun () ->
+      rawHandle.Dispose()
+      refresh.OnCompleted()
+      refresh.Dispose())
+
   {
     GuildHandle = start.Handle
     View = view
-    Handle = new TrackedHandle(rawHandle) :> IDisposable
+    Handle = new TrackedHandle(lifetime) :> IDisposable
     Refresh = fun () -> refresh.OnNext()
+    SetJoined = fun items -> joined.Value <- items
   }
 
 let startGuildRegistryCmd
@@ -1016,7 +1064,13 @@ let startGuildCmd
       let child = startGuild(props, dispatch, start)
 
       dispatch(
-        GuildReady(start.Handle, child.View, child.Refresh, child.Handle)
+        GuildReady(
+          start.Handle,
+          child.View,
+          child.Refresh,
+          child.SetJoined,
+          child.Handle
+        )
       )
     | None -> ())
 
@@ -1186,7 +1240,11 @@ let init(props: Props<'env>) : Model * Cmd<Msg> =
     Notifications = None
     GuildRegistry = None
     Guild = None
+    GuildMembersOpen = false
     GuildRow = None
+    JoinedGuilds = []
+    GuildFormOpen = None
+    GuildReportOpen = None
     Remotes = None
     ChatTarget = None
     RemoteCount = 0
@@ -1259,6 +1317,7 @@ let init(props: Props<'env>) : Model * Cmd<Msg> =
              KeyFile = data.KeyFile
              ViewerId = data.ViewerId
              Pasteis = data.Pasteis
+             JoinedGuilds = []
            }
          )
        | None when Ref.notifications selected ->
@@ -1267,11 +1326,18 @@ let init(props: Props<'env>) : Model * Cmd<Msg> =
          startRemotesCmd(props, None, remotesStartFor(data, selected))
        | None -> startHistoryCmd(props, None, historyStart))
 
+  let joinedCmd =
+    if data.Session.IsSome then
+      Cmd.ofMsg JoinedGuildsRequested
+    else
+      Cmd.none
+
   model,
   Cmd.batch [
     refStart
     startInspectorCmd(props, None, checkoutStart)
     Cmd.ofMsg QueueRequested
+    joinedCmd
   ]
 
 let update(props: Props<'env>, msg: Msg, model: Model) : Model * Cmd<Msg> =
@@ -1294,6 +1360,8 @@ let update(props: Props<'env>, msg: Msg, model: Model) : Model * Cmd<Msg> =
           CheckoutId = commitId
           Inspector = None
           ChatTarget = None
+          GuildMembersOpen =
+            if commitId.IsSome then false else model.GuildMembersOpen
     },
     Cmd.batch [
       startInspectorCmd(props, model.Inspector |> Option.map _.Handle, start)
@@ -1330,7 +1398,10 @@ let update(props: Props<'env>, msg: Msg, model: Model) : Model * Cmd<Msg> =
           Notifications = None
           GuildRegistry = None
           Guild = None
+          GuildMembersOpen = false
           GuildRow = None
+          GuildFormOpen = None
+          GuildReportOpen = None
           Remotes = None
           ChatTarget = None
           SearchPalette = None
@@ -1442,6 +1513,7 @@ let update(props: Props<'env>, msg: Msg, model: Model) : Model * Cmd<Msg> =
                KeyFile = data.KeyFile
                ViewerId = data.ViewerId
                Pasteis = data.Pasteis
+               JoinedGuilds = model.JoinedGuilds
              }
            )
          ]
@@ -1655,6 +1727,8 @@ let update(props: Props<'env>, msg: Msg, model: Model) : Model * Cmd<Msg> =
         session.Session.Remotes |> Option.map _.PullReceipts)
       |> Option.defaultValue false
 
+    let handleChanged = data.Handle <> model.Handle
+
     let switched = {
       model with
           Handle = data.Handle
@@ -1663,10 +1737,17 @@ let update(props: Props<'env>, msg: Msg, model: Model) : Model * Cmd<Msg> =
           RemotesOn = on
           PrefsFrom = from
           PrefsPull = pull
+          JoinedGuilds = if handleChanged then [] else model.JoinedGuilds
     }
 
+    let joinedCmd =
+      if handleChanged && data.Session.IsSome then
+        Cmd.ofMsg JoinedGuildsRequested
+      else
+        Cmd.none
+
     if (data.Handle, on) = (model.Handle, model.RemotesOn) then
-      switched, Cmd.none
+      switched, joinedCmd
     else
       let cleared = {
         switched with
@@ -1675,11 +1756,14 @@ let update(props: Props<'env>, msg: Msg, model: Model) : Model * Cmd<Msg> =
       }
 
       cleared,
-      startRemotesCmd(
-        props,
-        model.Remotes |> Option.map _.Handle,
-        remotesStartFor(data, model.Selected)
-      )
+      Cmd.batch [
+        startRemotesCmd(
+          props,
+          model.Remotes |> Option.map _.Handle,
+          remotesStartFor(data, model.Selected)
+        )
+        joinedCmd
+      ]
   | HistoryReported(ref, report) ->
     match model.Places |> Map.tryFind ref with
     | Some place when place = report.Place -> model, Cmd.none
@@ -1818,7 +1902,7 @@ let update(props: Props<'env>, msg: Msg, model: Model) : Model * Cmd<Msg> =
           LiveGuild = max 0 (model.LiveGuild - 1)
     },
     Cmd.none
-  | GuildReady(handle, view, refresh, childHandle) ->
+  | GuildReady(handle, view, refresh, setJoined, childHandle) ->
     if Some handle = Ref.guild model.Selected then
       model.Guild |> Option.iter(fun current -> current.Handle.Dispose())
 
@@ -1828,6 +1912,12 @@ let update(props: Props<'env>, msg: Msg, model: Model) : Model * Cmd<Msg> =
         else
           model.LiveGuild + 1
 
+      let syncJoined =
+        if model.JoinedGuilds.IsEmpty then
+          Cmd.none
+        else
+          Cmd.ofAction(fun () -> setJoined model.JoinedGuilds)
+
       {
         model with
             Guild =
@@ -1836,10 +1926,11 @@ let update(props: Props<'env>, msg: Msg, model: Model) : Model * Cmd<Msg> =
                 View = view
                 Handle = childHandle
                 Refresh = refresh
+                SetJoined = setJoined
               }
             LiveGuild = live
       },
-      Cmd.none
+      syncJoined
     else
       childHandle.Dispose()
       model, Cmd.none
@@ -1853,6 +1944,100 @@ let update(props: Props<'env>, msg: Msg, model: Model) : Model * Cmd<Msg> =
       Cmd.none
     else
       model, Cmd.none
+  | GuildMembersChanged open' ->
+    let shown = open' && model.Guild.IsSome
+
+    if shown = model.GuildMembersOpen then
+      model, Cmd.none
+    else
+      { model with GuildMembersOpen = shown }, Cmd.none
+  | JoinedGuildsRequested ->
+    match (sessionData props).Session with
+    | Some _ ->
+      model, Cmd.OfAsync.perform fetchJoinedGuilds props JoinedGuildsFetched
+    | None -> { model with JoinedGuilds = [] }, Cmd.none
+  | JoinedGuildsFetched(Ok guilds) ->
+    let syncCmd =
+      model.Guild
+      |> Option.map(fun child -> Cmd.ofAction(fun () -> child.SetJoined guilds))
+      |> Option.defaultValue Cmd.none
+
+    { model with JoinedGuilds = guilds }, syncCmd
+  | JoinedGuildsFetched(Error error) ->
+    let log =
+      props.Env.LoggerFactory.CreateLogger
+        "DevNull.Client.Workbench.WorkbenchHost"
+
+    log.LogWarning(
+      "Joined guilds did not load: {Error}",
+      bounded 300 (describe error)
+    )
+
+    model, Cmd.none
+  | GuildMissedCleared handle ->
+    let next = GuildBoard.clearMissed(model.JoinedGuilds, handle)
+
+    if obj.ReferenceEquals(next, model.JoinedGuilds) then
+      model, Cmd.none
+    else
+      let syncCmd =
+        model.Guild
+        |> Option.map(fun child -> Cmd.ofAction(fun () -> child.SetJoined next))
+        |> Option.defaultValue Cmd.none
+
+      { model with JoinedGuilds = next }, syncCmd
+  | GuildFormOpened mode ->
+    {
+      model with
+          GuildFormOpen = Some mode
+          GuildReportOpen = None
+          ShareOpen = None
+          ReportOpen = None
+          Notice = None
+    },
+    Cmd.none
+  | GuildFormClosed -> { model with GuildFormOpen = None }, Cmd.none
+  | GuildFormSaved guild ->
+    let onSameGuild =
+      Ref.guild model.Selected
+      |> Option.exists(fun current ->
+        String.Equals(
+          current,
+          guild.Handle,
+          StringComparison.OrdinalIgnoreCase
+        ))
+
+    let afterSave =
+      if onSameGuild then
+        model.Guild
+        |> Option.map(fun child -> Cmd.ofAction child.Refresh)
+        |> Option.defaultValue Cmd.none
+      else
+        Cmd.ofMsg(RefSelected(Build.guild guild.Handle))
+
+    {
+      model with
+          GuildFormOpen = None
+          Notice = None
+    },
+    Cmd.batch [ Cmd.ofMsg JoinedGuildsRequested; afterSave ]
+  | GuildFormPending message ->
+    {
+      model with
+          GuildFormOpen = None
+          Notice = Some message
+    },
+    Cmd.none
+  | GuildReportOpened handle ->
+    {
+      model with
+          GuildReportOpen = Some handle
+          GuildFormOpen = None
+          ShareOpen = None
+          ReportOpen = None
+    },
+    Cmd.none
+  | GuildReportClosed -> { model with GuildReportOpen = None }, Cmd.none
   | RemotesStopped ->
     {
       model with
@@ -1951,7 +2136,15 @@ let update(props: Props<'env>, msg: Msg, model: Model) : Model * Cmd<Msg> =
       },
       Cmd.none
   | EscapeRequested ->
-    if model.SearchPalette.IsSome then
+    if model.GuildFormOpen.IsSome then
+      model, Cmd.ofMsg GuildFormClosed
+    elif model.GuildReportOpen.IsSome then
+      model, Cmd.ofMsg GuildReportClosed
+    elif model.ShareOpen.IsSome then
+      model, Cmd.ofMsg ShareClosed
+    elif model.ReportOpen.IsSome then
+      model, Cmd.ofMsg ReportClosed
+    elif model.SearchPalette.IsSome then
       model, Cmd.ofMsg SearchPaletteClosed
     elif model.Search.IsSome then
       model, Cmd.ofMsg SearchClosed
@@ -2260,7 +2453,7 @@ let view
   (model: IObservable<Model>)
   (dispatch: Dispatch<Msg>)
   : Control =
-  let refsSlice =
+  let refsModel: IObservable<WorkbenchChrome.RefsModel> =
     model
     |> Observable.map(fun current ->
       current.Selected,
@@ -2268,26 +2461,32 @@ let view
       current.Staging.Queue.Total,
       current.UnreadCount,
       current.RemotesOn,
-      current.RemoteCount)
+      current.RemoteCount,
+      current.JoinedGuilds)
     |> Observable.distinctUntilChanged
     |> Observable.map
-      (fun (selected, saved, scheduled, unread, on, remoteCount) ->
-        WorkbenchChrome.refs(
-          {
-            Rows =
-              WorkbenchChrome.rows(
-                saved,
-                scheduled,
-                unread,
-                if on then Some remoteCount else None
-              )
-            Selected = selected
-          },
-          (fun ref -> dispatch(RefSelected ref)),
-          (fun () -> props.OnUseDefaultLayout())
-        ))
+      (fun (selected, saved, scheduled, unread, on, remoteCount, joinedGuilds) ->
+        ({
+          Rows =
+            WorkbenchChrome.rows {
+              Saved = saved
+              Scheduled = scheduled
+              Unread = unread
+              Remotes = if on then Some remoteCount else None
+              GuildMissed = GuildBoard.totalMissed joinedGuilds
+            }
+          Selected = selected
+          JoinedGuilds = joinedGuilds
+        }
+        : WorkbenchChrome.RefsModel))
+    |> Slices.share
 
-  let refsHost = ContentControl().Content(refsSlice |> _.ToBinding())
+  let refsView =
+    WorkbenchChrome.refs(
+      refsModel,
+      (fun ref -> dispatch(RefSelected ref)),
+      (fun () -> props.OnUseDefaultLayout())
+    )
 
   let searchEntry =
     Button()
@@ -2300,13 +2499,7 @@ let view
 
   let refsColumn =
     Grid(RowDefinitions = RowDefinitions "Auto,*")
-      .Children(
-        searchEntry.Row(0),
-        ScrollViewer()
-          .HorizontalScrollBarVisibility(ScrollBarVisibility.Disabled)
-          .Content(refsHost)
-          .Row(1)
-      )
+      .Children(searchEntry.Row(0), refsView.Row(1))
 
   let refsRegion =
     Border()
@@ -2330,6 +2523,12 @@ let view
     |> Observable.distinctUntilChanged
     |> Slices.share
 
+  let guildMembersOpen =
+    model
+    |> Observable.map _.GuildMembersOpen
+    |> Observable.distinctUntilChanged
+    |> Slices.share
+
   let chatOpen =
     model
     |> Observable.map _.ChatTarget.IsSome
@@ -2340,8 +2539,12 @@ let view
     Observable.combineLatest hasCheckout chatOpen
     |> Observable.map(fun (checkout, chat) -> checkout || chat)
 
+  let sideListOpen =
+    Observable.combineLatest repositoryListOpen guildMembersOpen
+    |> Observable.map(fun (repo, members) -> repo || members)
+
   let hasRight =
-    Observable.combineLatest checkoutOrChat repositoryListOpen
+    Observable.combineLatest checkoutOrChat sideListOpen
     |> Observable.map(fun (left, listing) -> left || listing)
     |> Observable.distinctUntilChanged
     |> Slices.share
@@ -2495,7 +2698,7 @@ let view
 
   let guildSlice =
     model
-    |> Observable.map(fun current -> current.Guild |> Option.map _.View)
+    |> Observable.map(fun current -> current.Guild |> Option.map _.View.Center)
     |> Observable.distinctUntilChanged
     |> Observable.map(Option.defaultValue guildPlaceholder)
 
@@ -2806,12 +3009,36 @@ let view
       .Content(repositoryListsSlice |> _.ToBinding())
       .IsVisible(repositoryListsVisible)
 
+  let guildMembersPlaceholder = Panel()
+
+  let guildMembersSlice =
+    model
+    |> Observable.map(fun current -> current.Guild |> Option.map _.View.Members)
+    |> Observable.distinctUntilChanged
+    |> Observable.map(Option.defaultValue guildMembersPlaceholder)
+
+  let guildMembersVisible =
+    Observable.combineLatest guildVisible guildMembersOpen
+    |> Observable.map(fun (guild, members) -> guild && members)
+    |> Observable.combineLatest noChat
+    |> Observable.map(fun (visible, free) -> visible && free)
+    |> Observable.distinctUntilChanged
+
+  let guildMembersHost =
+    ContentControl()
+      .Name("GuildMembersRegion")
+      .HorizontalContentAlignment(HorizontalAlignment.Stretch)
+      .VerticalContentAlignment(VerticalAlignment.Stretch)
+      .Content(guildMembersSlice |> _.ToBinding())
+      .IsVisible(guildMembersVisible)
+
   let inspectorSlot =
     Grid(RowDefinitions = RowDefinitions "Auto,*")
       .Children(
         threadParentsHost.Row(0),
         inspectorContent.Row(1),
         repositoryListsHost.Row(1),
+        guildMembersHost.Row(1),
         chatHost.Row(1)
       )
 
@@ -2863,6 +3090,8 @@ let view
       match props.Env.Session.Current with
       | SignedIn session -> Some session
       | SignedOut -> None
+    Flyout = flyoutOf(props, dispatch)
+    OnOpenExternal = ValueSome(fun url -> dispatch(OpenExternal url))
     OnToggle = fun () -> dispatch StagingToggled
     OnDraftChanged = fun text -> dispatch(DraftChanged text)
     OnPosted = fun commit -> dispatch(StagingPosted commit)
@@ -2924,8 +3153,8 @@ let view
 
   let dialogLayer
     (name: string)
-    (openState: IObservable<Commit option>)
-    (build: SignedInSession -> Commit -> Control)
+    (openState: IObservable<'item option>)
+    (build: SignedInSession -> 'item -> Control)
     =
     Border()
       .Name(name)
@@ -2939,9 +3168,9 @@ let view
             openState
             |> Observable.distinctUntilChanged
             |> Observable.map(function
-              | Some commit ->
+              | Some item ->
                 match sessionData props with
-                | { Session = Some session } -> build session commit
+                | { Session = Some session } -> build session item
                 | _ -> Panel() :> Control
               | None -> Panel() :> Control)
             |> _.ToBinding()
@@ -2951,6 +3180,11 @@ let view
   let shareOpen = model |> Observable.map _.ShareOpen |> Slices.share
 
   let reportOpen = model |> Observable.map _.ReportOpen |> Slices.share
+
+  let guildFormOpen = model |> Observable.map _.GuildFormOpen |> Slices.share
+
+  let guildReportOpen =
+    model |> Observable.map _.GuildReportOpen |> Slices.share
 
   let shareLayer =
     dialogLayer "ShareDialogLayer" shareOpen (fun session commit ->
@@ -2970,8 +3204,30 @@ let view
         Env = props.Env
         Session = session
         Commit = commit
-        Sent = fun () -> dispatch ReportClosed
+        Sent = fun _ -> dispatch ReportClosed
         Close = fun () -> dispatch ReportClosed
+      }
+      :> Control)
+
+  let guildFormLayer =
+    dialogLayer "GuildFormDialogLayer" guildFormOpen (fun session mode ->
+      GuildFormDialog.Page {
+        Env = props.Env
+        Session = session
+        Mode = mode
+        OnSaved = GuildFormSaved >> dispatch
+        OnPending = GuildFormPending >> dispatch
+        Close = fun () -> dispatch GuildFormClosed
+      }
+      :> Control)
+
+  let guildReportLayer =
+    dialogLayer "GuildReportDialogLayer" guildReportOpen (fun session handle ->
+      GuildReportDialog.Page {
+        Env = props.Env
+        Session = session
+        Handle = handle
+        Close = fun () -> dispatch GuildReportClosed
       }
       :> Control)
 
@@ -2991,7 +3247,9 @@ let view
         staging.Row(1).ColumnSpan(2),
         statusBar.Row(2).ColumnSpan(2),
         shareLayer.RowSpan(3).ColumnSpan(2),
-        reportLayer.RowSpan(3).ColumnSpan(2)
+        reportLayer.RowSpan(3).ColumnSpan(2),
+        guildFormLayer.RowSpan(3).ColumnSpan(2),
+        guildReportLayer.RowSpan(3).ColumnSpan(2)
       )
 
   root.SizeChanged.Add(fun args -> dispatch(WidthChanged args.NewSize.Width))

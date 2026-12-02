@@ -11,8 +11,10 @@ open DevNull.Client.ImageCache
 open DevNull.Client.Stores
 
 /// What the registry needs from its host: the protocol workers, the
-/// signed session it reads as, the image cache, and the sink a row
-/// pick reaches with the guild's handle.
+/// signed session it reads as, the image cache, the sink a row pick
+/// reaches with the guild's handle, the create-guild trigger, and the
+/// change hook that refreshes tracked guilds after membership or mute
+/// writes.
 type Props<'env
   when 'env :> IProvideClock
   and 'env :> IProvideNonceSource
@@ -23,13 +25,15 @@ type Props<'env
   Session: SignedInSession option
   Images: ImageCacheService
   OnOpen: string -> unit
+  OnCreate: unit -> unit
+  OnChanged: unit -> unit
 }
 
 /// The guild directory as the workbench reads it: the same wire reads
 /// and the same parking rules the site's directory page rides, under
 /// the workbench's own presentation — a mono head line with the count
-/// and the page, a search row, dense index rows, and the pager's
-/// chevrons.
+/// and the page, a search row with guild creation, dense index rows
+/// with inline membership and mute controls, and the pager's chevrons.
 module State =
 
   /// One read the registry asks for: the term it reads for, and the
@@ -39,8 +43,8 @@ module State =
 
   /// The registry's state: the term as typed, one numbered page of
   /// rows, the ask the rows answer, the ask out and the ask parked
-  /// behind it, the directory counts, and the 404 of a flag-off
-  /// server.
+  /// behind it, the directory counts, the 404 of a flag-off server,
+  /// and the guild handles with an in-flight write.
   type Model = {
     Term: string
     Rows: Guild list
@@ -50,16 +54,22 @@ module State =
     Total: int
     LastPage: int
     Refused: bool
+    Busy: Set<string>
   }
 
   /// The registry's messages: the term, the search ask, the pager, the
-  /// answer, and a row pick.
+  /// answer, inline join/mute writes, guild creation, and a row pick.
   type Msg =
     | TermTyped of term: string
     | SearchAsked
     | PrevPage
     | NextPage
     | Arrived of ask: Ask * Result<GuildsPage, AppError>
+    | JoinToggled of Guild
+    | JoinDone of handle: string * previous: Guild * Result<unit, AppError>
+    | MuteToggled of Guild
+    | MuteDone of handle: string * previous: Guild * Result<unit, AppError>
+    | CreateRequested
     | Opened of handle: string
 
   /// One directory read, the ask riding beside its answer.

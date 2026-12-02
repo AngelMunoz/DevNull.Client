@@ -8,6 +8,7 @@ open Avalonia.Layout
 open Avalonia.Media
 open NXUI.Extensions
 open FSharp.Control.Reactive
+open IcedTasks
 open MVUish.Avalonia
 open DevNull.Client
 open DevNull.Client.Components
@@ -19,6 +20,7 @@ open DevNull.Client.Core.Http
 open DevNull.Client.Env
 open DevNull.Client.Errors
 open DevNull.Client.Formatting
+open DevNull.Client.GuildBoard
 open DevNull.Client.Icons
 open DevNull.Client.ImageCache
 open DevNull.Client.Stores
@@ -34,34 +36,28 @@ type Props<'env
   Session: SignedInSession option
   Images: ImageCacheService
   OnOpen: string -> unit
+  OnCreate: unit -> unit
+  OnChanged: unit -> unit
 }
 
 // The directory's state logic, the same parking rules the site's own
 // directory page rides: one read out at a time, the newest wanted ask
 // parked behind it, and only the answer the surface waits for applied.
-// The two machines must not drift on these rules.
 module State =
 
-  // One read the registry asks for: the term it reads for, and the page.
   [<Struct>]
   type Ask = { Query: string option; Page: int }
 
   type Model = {
-    // The box, as typed.
     Term: string
-    // The rows of the page the last answer settled.
     Rows: Guild list
-    // The ask the rows answer; none before the first lands.
     Settled: Ask voption
-    // The ask now out; one read at a time.
     Out: Ask voption
-    // The ask a burst parked behind the read out.
     Wanted: Ask voption
-    // How many guilds the directory holds, and its last page.
     Total: int
     LastPage: int
-    // The 404 the flag-off server answers.
     Refused: bool
+    Busy: Set<string>
   }
 
   type Msg =
@@ -70,11 +66,16 @@ module State =
     | PrevPage
     | NextPage
     | Arrived of ask: Ask * Result<GuildsPage, AppError>
+    | JoinToggled of Guild
+    | JoinDone of handle: string * previous: Guild * Result<unit, AppError>
+    | MuteToggled of Guild
+    | MuteDone of handle: string * previous: Guild * Result<unit, AppError>
+    | CreateRequested
     | Opened of handle: string
 
   let read
     (env: 'env, session: SignedInSession, ask: Ask)
-    : Async<Ask * Result<GuildsPage, AppError>> = async {
+    : Async<Ask * Result<GuildsPage, AppError>> = asyncEx {
     let! outcome =
       Guilds.list(
         env,
@@ -88,8 +89,51 @@ module State =
     return ask, outcome
   }
 
-  // One ask: the first fires its read, the rest wait behind it as the
-  // newest wanted. No session leaves the state as it stands.
+  let toggleJoin
+    (env: 'env, session: SignedInSession, guild: Guild)
+    : Async<string * Guild * Result<unit, AppError>> = asyncEx {
+    let joining = not guild.IsJoined
+
+    let request: Guilds.HandleRequest = {
+      KeyFile = session.KeyFile
+      Handle = guild.Handle
+    }
+
+    let! outcome =
+      if joining then
+        Guilds.join(env, request)
+      else
+        Guilds.leave(env, request)
+
+    return guild.Handle, guild, outcome
+  }
+
+  let toggleMute
+    (env: 'env, session: SignedInSession, guild: Guild)
+    : Async<string * Guild * Result<unit, AppError>> = asyncEx {
+    let muting = not guild.IsMuted
+
+    let request: Guilds.HandleRequest = {
+      KeyFile = session.KeyFile
+      Handle = guild.Handle
+    }
+
+    let! outcome =
+      if muting then
+        Guilds.mute(env, request)
+      else
+        Guilds.unmute(env, request)
+
+    return guild.Handle, guild, outcome
+  }
+
+  let updateRow
+    (rows: Guild list, handle: string, transform: Guild -> Guild)
+    : Guild list =
+    rows
+    |> List.map(fun guild ->
+      if guild.Handle = handle then transform guild else guild)
+
   let fire(props: Props<'env>, model: Model, ask: Ask) : Model * Cmd<Msg> =
     match model.Out, props.Session with
     | ValueSome _, _ -> { model with Wanted = ValueSome ask }, Cmd.none
@@ -102,35 +146,22 @@ module State =
       Cmd.OfAsync.perform read (props.Env, session, ask) Arrived
     | ValueNone, None -> model, Cmd.none
 
+  let emptyModel: Model = {
+    Term = ""
+    Rows = []
+    Settled = ValueNone
+    Out = ValueNone
+    Wanted = ValueNone
+    Total = 0
+    LastPage = 1
+    Refused = false
+    Busy = Set.empty
+  }
+
   let init(props: Props<'env>) : Model * Cmd<Msg> =
     match props.Session with
-    | Some _ ->
-      fire(
-        props,
-        {
-          Term = ""
-          Rows = []
-          Settled = ValueNone
-          Out = ValueNone
-          Wanted = ValueNone
-          Total = 0
-          LastPage = 1
-          Refused = false
-        },
-        { Query = None; Page = 1 }
-      )
-    | None ->
-      {
-        Term = ""
-        Rows = []
-        Settled = ValueNone
-        Out = ValueNone
-        Wanted = ValueNone
-        Total = 0
-        LastPage = 1
-        Refused = false
-      },
-      Cmd.none
+    | Some _ -> fire(props, emptyModel, { Query = None; Page = 1 })
+    | None -> emptyModel, Cmd.none
 
   let update(props: Props<'env>, msg: Msg, model: Model) : Model * Cmd<Msg> =
     match msg with
@@ -141,7 +172,6 @@ module State =
         Page = 1
       }
 
-      // The page the rows already answer asks nothing.
       if model.Settled = ValueSome ask then
         model, Cmd.none
       else
@@ -157,8 +187,6 @@ module State =
         fire(props, model, { settled with Page = settled.Page + 1 })
       | _ -> model, Cmd.none
     | Arrived(ask, outcome) ->
-      // Only the read the registry waits for applies; an answer the box
-      // has moved past leaves the rows as they stand.
       if model.Out = ValueSome ask then
         let landed =
           match outcome with
@@ -170,9 +198,6 @@ module State =
                   LastPage = answered.LastPage
                   Refused = false
             }
-          // Only the 404 the flag-off server answers reads as
-          // refused; any other rejection keeps the rows, so a rate
-          // limit never reads as "off".
           | Error(Refused(status, _, _)) when status = 404 -> {
               model with
                   Refused = true
@@ -181,18 +206,85 @@ module State =
 
         let resting = { landed with Out = ValueNone }
 
-        // The parked ask goes out, or the registry rests.
         match resting.Wanted with
         | ValueSome wanted -> fire(props, resting, wanted)
         | ValueNone -> resting, Cmd.none
       else
         model, Cmd.none
+    | JoinToggled guild ->
+      match props.Session with
+      | Some session when not(model.Busy.Contains guild.Handle) ->
+        let joining = not guild.IsJoined
+
+        let rows =
+          updateRow(
+            model.Rows,
+            guild.Handle,
+            fun current -> GuildBoard.applyJoined(current, joining)
+          )
+
+        {
+          model with
+              Rows = rows
+              Busy = model.Busy.Add guild.Handle
+        },
+        Cmd.OfAsync.perform toggleJoin (props.Env, session, guild) JoinDone
+      | _ -> model, Cmd.none
+    | JoinDone(handle, previous, outcome) ->
+      let nextBusy = model.Busy.Remove handle
+
+      match outcome with
+      | Ok() -> { model with Busy = nextBusy }, Cmd.ofAction props.OnChanged
+      | Error _ ->
+        {
+          model with
+              Rows = updateRow(model.Rows, handle, fun _ -> previous)
+              Busy = nextBusy
+        },
+        Cmd.none
+    | MuteToggled guild ->
+      match props.Session with
+      | Some session when not(model.Busy.Contains guild.Handle) ->
+        let muting = not guild.IsMuted
+
+        let rows =
+          updateRow(
+            model.Rows,
+            guild.Handle,
+            fun current -> { current with IsMuted = muting }
+          )
+
+        {
+          model with
+              Rows = rows
+              Busy = model.Busy.Add guild.Handle
+        },
+        Cmd.OfAsync.perform toggleMute (props.Env, session, guild) MuteDone
+      | _ -> model, Cmd.none
+    | MuteDone(handle, previous, outcome) ->
+      let nextBusy = model.Busy.Remove handle
+
+      match outcome with
+      | Ok() -> { model with Busy = nextBusy }, Cmd.ofAction props.OnChanged
+      | Error _ ->
+        {
+          model with
+              Rows = updateRow(model.Rows, handle, fun _ -> previous)
+              Busy = nextBusy
+        },
+        Cmd.none
+    | CreateRequested -> model, Cmd.ofAction props.OnCreate
     | Opened handle -> model, Cmd.ofAction(fun () -> props.OnOpen handle)
+
+[<Struct>]
+type RegistryRowItem = { Guild: Guild; Busy: bool }
 
 let inline factsOf(guild: Guild) : string =
   [
     if guild.IsJoined then
       "joined"
+    if guild.IsMuted then
+      "muted"
     if guild.IsPaused then
       "paused"
     $"{shortCount guild.MemberCount} members"
@@ -231,53 +323,103 @@ let markOf(props: Props<'env>, guild: Guild) : Control =
           .Text(guild.Emoji)
       )
 
-let row(props: Props<'env>, guild: Guild) : Control =
-  // Fixed mark, handle, name, and facts columns: every row starts its
-  // four cells at the same x, so the list reads as one table top to
-  // bottom; ends stay ragged where the text is shorter.
-  let grid =
-    Grid(ColumnDefinitions = ColumnDefinitions "28,120,*,150")
-      .Children(
-        markOf(props, guild).Column(0),
-        TextBlock()
-          .Classes(Theme.name Theme.Mono, Theme.name Theme.FgMuted)
-          .FontSize(12.0)
-          .Margin(Thickness(8.0, 0.0, 0.0, 0.0))
-          .VerticalAlignment(VerticalAlignment.Center)
-          .TextTrimming(TextTrimming.CharacterEllipsis)
-          .Text("#" + guild.Handle)
-          .Column(1),
-        TextBlock()
-          .Classes(Theme.name Theme.Subtitle)
-          .FontSize(13.0)
-          .Margin(Thickness(0.0, 0.0, 12.0, 0.0))
-          .TextTrimming(TextTrimming.CharacterEllipsis)
-          .VerticalAlignment(VerticalAlignment.Center)
-          .Text(guild.Name)
-          .Column(2),
-        TextBlock()
-          .Classes(Theme.name Theme.Mono, Theme.name Theme.FgMuted)
-          .FontSize(12.0)
-          .TextTrimming(TextTrimming.CharacterEllipsis)
-          .VerticalAlignment(VerticalAlignment.Center)
-          .Text(factsOf guild)
-          .Column(3)
-      )
+let inline monoButtonLabel(text: string) : Control =
+  TextBlock().Classes(Theme.name Theme.Mono).FontSize(11.0).Text(text)
 
-  Border()
-    .Classes(Theme.name Theme.Hairline)
-    .BorderThickness(Thickness(0.0, 0.0, 0.0, 1.0))
-    .Child(
+let row
+  (props: Props<'env>, dispatch: Dispatch<State.Msg>, item: RegistryRowItem)
+  : Control =
+  if isNull(box item.Guild) then
+    Panel()
+  else
+    let guild = item.Guild
+
+    let infoGrid =
+      Grid(ColumnDefinitions = ColumnDefinitions "28,120,*,150")
+        .Children(
+          markOf(props, guild).Column(0),
+          TextBlock()
+            .Classes(Theme.name Theme.Mono, Theme.name Theme.FgMuted)
+            .FontSize(12.0)
+            .Margin(Thickness(8.0, 0.0, 0.0, 0.0))
+            .VerticalAlignment(VerticalAlignment.Center)
+            .TextTrimming(TextTrimming.CharacterEllipsis)
+            .Text("#" + guild.Handle)
+            .Column(1),
+          TextBlock()
+            .Classes(Theme.name Theme.Subtitle)
+            .FontSize(13.0)
+            .Margin(Thickness(0.0, 0.0, 12.0, 0.0))
+            .TextTrimming(TextTrimming.CharacterEllipsis)
+            .VerticalAlignment(VerticalAlignment.Center)
+            .Text(guild.Name)
+            .Column(2),
+          TextBlock()
+            .Classes(Theme.name Theme.Mono, Theme.name Theme.FgMuted)
+            .FontSize(12.0)
+            .TextTrimming(TextTrimming.CharacterEllipsis)
+            .VerticalAlignment(VerticalAlignment.Center)
+            .Text(factsOf guild)
+            .Column(3)
+        )
+
+    let openButton =
       Button()
         .Name("RegistryRow")
         .Classes(Theme.name Theme.GhostButton)
         .HorizontalAlignment(HorizontalAlignment.Stretch)
         .HorizontalContentAlignment(HorizontalAlignment.Stretch)
         .MinHeight(48.0)
-        .Padding(Thickness(16.0, 12.0, 16.0, 12.0))
-        .Content(grid)
-        .OnClickHandler(fun _ _ -> props.OnOpen guild.Handle)
-    )
+        .Padding(Thickness(16.0, 12.0, 8.0, 12.0))
+        .Content(infoGrid)
+        .OnClickHandler(fun _ _ -> dispatch(State.Opened guild.Handle))
+
+    let joinStyle =
+      if guild.IsJoined then
+        Theme.GhostButton
+      else
+        Theme.AccentButton
+
+    let showMute = not guild.IsJoined || guild.IsMuted
+
+    let actionButtons: Control array = [|
+      Button()
+        .Name($"RegistryJoin_{guild.Handle}")
+        .Classes(Theme.name joinStyle)
+        .Padding(8.0, 4.0)
+        .IsEnabled(not item.Busy)
+        .Content(monoButtonLabel(if guild.IsJoined then "LEAVE" else "JOIN"))
+        .OnClickHandler(fun _ args ->
+          args.Handled <- true
+          dispatch(State.JoinToggled guild))
+      if showMute then
+        Button()
+          .Name($"RegistryMute_{guild.Handle}")
+          .Classes(Theme.name Theme.GhostButton)
+          .Padding(8.0, 4.0)
+          .IsEnabled(not item.Busy)
+          .Content(monoButtonLabel(if guild.IsMuted then "UNMUTE" else "MUTE"))
+          .OnClickHandler(fun _ args ->
+            args.Handled <- true
+            dispatch(State.MuteToggled guild))
+    |]
+
+    let actions =
+      StackPanel()
+        .Orientation(Orientation.Horizontal)
+        .Spacing(6.0)
+        .VerticalAlignment(VerticalAlignment.Center)
+        .Margin(Thickness(8.0, 0.0, 16.0, 0.0))
+        .Children(actionButtons)
+
+    let outer =
+      Grid(ColumnDefinitions = ColumnDefinitions "*,Auto")
+        .Children(openButton.Column(0), actions.Column(1))
+
+    Border()
+      .Classes(Theme.name Theme.Hairline)
+      .BorderThickness(Thickness(0.0, 0.0, 0.0, 1.0))
+      .Child(outer)
 
 let headText(current: State.Model) : string =
   let page =
@@ -380,22 +522,21 @@ let search
     Button()
       .Name("RegistrySearchGo")
       .Classes(Theme.name Theme.GhostButton)
-      .Content("SEARCH")
+      .Margin(Thickness(8.0, 0.0, 0.0, 0.0))
+      .Content(TextBlock().Classes(Theme.name Theme.Mono).Text("SEARCH"))
       .OnClickHandler(fun _ _ -> dispatch State.SearchAsked)
+
+  let create =
+    Button()
+      .Name("RegistryNewGuild")
+      .Classes(Theme.name Theme.AccentButton)
+      .Margin(Thickness(8.0, 0.0, 0.0, 0.0))
+      .Content(TextBlock().Classes(Theme.name Theme.Mono).Text("+ NEW GUILD"))
+      .OnClickHandler(fun _ _ -> dispatch State.CreateRequested)
 
   DockPanel()
     .LastChildFill(true)
-    .Children(
-      TextBlock()
-        .Classes(Theme.name Theme.Muted)
-        .FontSize(12.0)
-        .VerticalAlignment(VerticalAlignment.Center)
-        .Text("names, #handles, descriptions")
-        .DockRight()
-        .Margin(Thickness(0.0, 0.0, 12.0, 0.0)),
-      go.DockRight(),
-      box
-    )
+    .Children(create.DockRight(), go.DockRight(), box)
 
 let view
   (props: Props<'env>)
@@ -464,24 +605,25 @@ let view
         |> Observable.distinctUntilChanged
       )
 
-  let note =
-    TextBlock()
-      .Name("RegistryNote")
-      .Classes(Theme.name Theme.Mono, Theme.name Theme.FgMuted)
-      .FontSize(12.0)
-      .Margin(16.0)
-      .HorizontalAlignment(HorizontalAlignment.Center)
-      .Text("Join or create a guild on the site.")
+  let rowItems =
+    model
+    |> Observable.distinctUntilChangedKey(fun current ->
+      current.Rows, current.Busy)
+    |> Observable.map(fun current ->
+      current.Rows
+      |> List.map(fun guild -> {
+        Guild = guild
+        Busy = current.Busy.Contains guild.Handle
+      }))
+    |> Observable.distinctUntilChanged
 
-  // One numbered page of at most twenty-four rows — the wire's cap —
-  // and the feed virtualizes beneath it anyway.
   let rows =
     Feed.view {
       Header = ValueNone
-      Items = model |> Observable.map _.Rows |> Observable.distinctUntilChanged
-      KeyOf = fun guild -> guild.Handle
-      Row = fun guild -> row(props, guild)
-      Footer = ValueSome note
+      Items = rowItems
+      KeyOf = fun item -> item.Guild.Handle
+      Row = fun item -> row(props, dispatch, item)
+      Footer = ValueNone
       HasMore = Observable.single false
       ScrollTo = ValueNone
       Ride = false

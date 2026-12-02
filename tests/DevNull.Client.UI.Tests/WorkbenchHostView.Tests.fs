@@ -374,7 +374,11 @@ let private modelOf(folded: bool, stagingOpen: bool) : WorkbenchHost.Model =
     Notifications = None
     GuildRegistry = None
     Guild = None
+    GuildMembersOpen = false
     GuildRow = None
+    JoinedGuilds = []
+    GuildFormOpen = None
+    GuildReportOpen = None
     Remotes = None
     ChatTarget = None
     RemoteCount = 0
@@ -637,7 +641,10 @@ let private hasTextFragment(root: Control, fragment: string) : bool =
   root.GetVisualDescendants()
   |> Seq.exists(function
     | :? TextBlock as block ->
-      block.Text <> null && block.Text.Contains fragment
+      (block.Text <> null && block.Text.Contains fragment)
+      || (block.Inlines <> null
+          && block.Inlines.Text <> null
+          && block.Inlines.Text.Contains fragment)
     | _ -> false)
 
 let private shownAsync(window: Window) =
@@ -838,6 +845,8 @@ let tests =
             let props: Staging.Props<TestEnv> = {
               Env = env
               Session = Some(sessionOf env)
+              Flyout = ValueNone
+              OnOpenExternal = ValueNone
               OnToggle = ignore
               OnDraftChanged = ignore
               OnPosted = ignore

@@ -759,6 +759,55 @@ let historyEmpty(source: HistorySource) : string =
   | LogSource _ -> "Nothing here yet. Commit something."
   | SavedSource -> "Nothing saved yet."
 
+let joinedGuildAttribution
+  (source: UserFlyout.Source, commit: Commit, handle: string)
+  : Control =
+  let label =
+    match commit.Guild with
+    | Some guild when guild.Handle = handle ->
+      if String.IsNullOrWhiteSpace guild.Emoji then
+        guild.Name
+      else
+        guild.Emoji + " " + guild.Name
+    | _ -> "#" + handle
+
+  let chip =
+    Button()
+      .Name("GuildTag")
+      .Classes(Theme.name Theme.GhostButton)
+      .Padding(0.0)
+      .HorizontalAlignment(HorizontalAlignment.Left)
+      .VerticalAlignment(VerticalAlignment.Center)
+      .Content(
+        Border()
+          .Classes(Theme.name Theme.Chip)
+          .CornerRadius(999.0)
+          .Child(
+            TextBlock()
+              .Classes(Theme.name Theme.Muted)
+              .FontSize(11.0)
+              .Text(label)
+          )
+      )
+      .OnClickHandler(fun _ args ->
+        args.Handled <- true
+        source.OnOpenGuild handle)
+
+  StackPanel()
+    .Name("JoinedGuildLine")
+    .Orientation(Orientation.Horizontal)
+    .Spacing(6.0)
+    .Margin(Thickness(16.0, 6.0, 16.0, 0.0))
+    .VerticalAlignment(VerticalAlignment.Center)
+    .Children(
+      TextBlock()
+        .Classes(Theme.name Theme.Muted)
+        .FontSize(11.0)
+        .VerticalAlignment(VerticalAlignment.Center)
+        .Text("because you joined"),
+      chip
+    )
+
 let view
   (props: Props<'env>)
   (model: IObservable<Model>)
@@ -807,7 +856,7 @@ let view
     PollChoices = model |> Observable.map _.PollChoices |> Slices.share
     Dense = true
     Images = props.Images
-    Flyout = actions |> Option.map _.Flyout |> Option.defaultValue ValueNone
+    Flyout = actions |> Option.map _.Flyout |> Option.defaultValue props.Flyout
     Pin = ValueNone
     Star = slot(fun commit -> dispatch(StarToggled commit))
     Stars = ValueNone
@@ -938,7 +987,18 @@ let view
             match anchored.Row with
             | DayRow label -> FeedParts.dayRow label
             | LastVisitRow -> FeedParts.lastVisitRow()
-            | NodeRow node -> CommitCard.feedRow rowProps node
+            | NodeRow node ->
+              let card = CommitCard.feedRow rowProps node
+
+              match node, rowProps.Flyout with
+              | LiveCommit({ JoinedGuild = Some handle } as commit),
+                ValueSome source ->
+                StackPanel()
+                  .Children(
+                    joinedGuildAttribution(source, commit, handle),
+                    card
+                  )
+              | _ -> card
 
         Footer = ValueNone
         HasMore = hasOlder

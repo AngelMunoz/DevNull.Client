@@ -33,6 +33,14 @@ type Props<'env
   /// The directory total each settled read reports, for the frame's
   /// explorer count.
   OnCount: int -> unit
+  /// Opens the create-guild modal from the directory toolbar.
+  OnCreateGuild: unit -> unit
+  /// Fired after a membership or mute write succeeds so the frame
+  /// refreshes its joined-guilds tree.
+  OnChanged: unit -> unit
+  /// Reports the latest guild rows so the frame can keep mute flags in
+  /// sync for the explorer and status bar.
+  OnGuilds: Guild list -> unit
 }
 
 /// The directory tab's state logic, exported so the update stays
@@ -48,7 +56,9 @@ module State =
 
   /// The tab's state: the term as typed, one numbered page of rows,
   /// the ask the rows answer, the ask out and the ask parked behind
-  /// it, the directory counts, and the 404 of a flag-off server.
+  /// it, the directory counts, the 404 of a flag-off server, the
+  /// handles with an in-flight join or mute write, and the latest
+  /// write failure.
   type Model = {
     Term: string
     Rows: Guild list
@@ -58,10 +68,12 @@ module State =
     Total: int
     LastPage: int
     Refused: bool
+    Busy: Set<string>
+    Error: AppError option
   }
 
   /// The tab's messages: the term, the search ask, the pager, the
-  /// answer, and a row pick.
+  /// answer, a row pick, membership and mute toggles, and creation.
   type Msg =
     | TermTyped of term: string
     | SearchAsked
@@ -69,6 +81,19 @@ module State =
     | NextPage
     | Arrived of ask: Ask * Result<GuildsPage, AppError>
     | Opened of handle: string
+    | JoinToggled of guild: Guild
+    | JoinDone of
+      handle: string *
+      prior: Guild *
+      joining: bool *
+      Result<unit, AppError>
+    | MuteToggled of guild: Guild
+    | MuteDone of
+      handle: string *
+      prior: Guild *
+      muting: bool *
+      Result<unit, AppError>
+    | CreateRequested
 
   /// The first state and its first directory read.
   val init: props: Props<'env> -> Model * Cmd<Msg>

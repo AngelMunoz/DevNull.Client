@@ -226,3 +226,12 @@ module EditorState =
 
   /// The same state with every reply of one thread tab seen.
   val markSeen: id: TabId * state: EditorState -> EditorState
+
+  /// Synchronizes open background guild tabs' dirty counts from the
+  /// joined guilds list; the active guild tab keeps a zero count.
+  val syncGuildDirty:
+    joined: JoinedGuild list * state: EditorState -> EditorState
+
+  /// Clears the dirty count of an open guild tab matched
+  /// case-insensitively by handle.
+  val clearGuildDirty: handle: string * state: EditorState -> EditorState

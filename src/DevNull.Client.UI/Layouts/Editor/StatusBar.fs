@@ -8,8 +8,17 @@ open DevNull.Client
 open DevNull.Client.Core.ApiTypes
 open DevNull.Client.Formatting
 
+[<Struct>]
+type ActiveGuild = {
+  Handle: string
+  IsPaused: bool
+  IsMuted: bool
+  CanModerate: bool
+}
+
 type Props = {
   Ref: LogKind
+  ActiveGuild: ActiveGuild option
   Lane: Lane option
   Key: string
   FetchedAt: DateTimeOffset option
@@ -41,31 +50,44 @@ let fetchedText(now: DateTimeOffset, at: DateTimeOffset option) =
 
     if ago = "now" then "fetched now" else $"fetched {ago}"
 
-let newText(count: int) = if count > 0 then $"●{count}" else ""
+let inline newText(count: int) = if count > 0 then $"●{count}" else ""
+
+let guildSegments(guild: ActiveGuild) = [
+  $"#{guild.Handle}"
+  if guild.IsPaused then
+    "paused"
+  if guild.IsMuted then
+    "muted"
+  if guild.CanModerate then
+    "mod"
+]
 
 let fullText(props: Props) =
-  let parts =
-    [
-      $"⎇ {LogLabel.ofKind props.Ref}"
-      laneText props.Lane
-      $"key {shortKey props.Key}"
-      fetchedText(props.Now, props.FetchedAt)
-    ]
-    @ (if props.NewCount > 0 then
-         [ newText props.NewCount ]
-       else
-         [])
+  let parts = [
+    $"⎇ {LogLabel.ofKind props.Ref}"
+    match props.ActiveGuild with
+    | Some guild -> yield! guildSegments guild
+    | None -> ()
+    laneText props.Lane
+    $"key {shortKey props.Key}"
+    fetchedText(props.Now, props.FetchedAt)
+    if props.NewCount > 0 then
+      newText props.NewCount
+  ]
 
   String.concat " · " parts
 
 let trimmedText(props: Props) =
-  let count =
+  let parts = [
+    $"⎇ {LogLabel.ofKind props.Ref}"
+    match props.ActiveGuild with
+    | Some guild -> yield! guildSegments guild
+    | None -> ()
     if props.NewCount > 0 then
-      $" · {newText props.NewCount}"
-    else
-      ""
+      newText props.NewCount
+  ]
 
-  $"⎇ {LogLabel.ofKind props.Ref}{count}"
+  String.concat " · " parts
 
 let view(props: Props) : Control =
   let text =

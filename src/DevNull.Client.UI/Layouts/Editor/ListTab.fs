@@ -374,10 +374,37 @@ module State =
 let queueRow
   (props: Props<'env>, now: DateTimeOffset, entry: ScheduledCommit)
   : Control =
-  let heading =
+  let bodyControl: Control =
     match entry.Body with
-    | Some body -> body
-    | None -> "Queued commit"
+    | Some text ->
+      let segments =
+        if entry.BodySegments.IsEmpty then
+          [ TextSegment text ]
+        else
+          entry.BodySegments
+
+      let flyout: UserFlyout.Source = {
+        Fetch = props.Env.Profiles.Fetch
+        OnOpen = props.OnOpenRepo
+        OnOpenOrg = ignore
+        OnOpenGuild = props.OnOpenGuild
+        OnOpenTag = ignore
+        Cache = props.Env.ImageCache
+      }
+
+      CommitCard.body(
+        {
+          Flyout = ValueSome flyout
+          Tone = CommitCard.Accent
+          Mentions = []
+          OnOpenExternal =
+            ValueSome(fun url -> props.Env.Browser.Open url |> ignore)
+          Guilds = entry.GuildMentions
+        },
+        text,
+        segments
+      )
+    | None -> TextBlock().Text("Queued commit").TextWrapping(TextWrapping.Wrap)
 
   let status = State.status(now, entry)
   let when_ = State.when_(props.Zone, entry)
@@ -392,7 +419,7 @@ let queueRow
       StackPanel()
         .Spacing(4.0)
         .Children(
-          TextBlock().Text(heading).TextWrapping(TextWrapping.Wrap),
+          bodyControl,
           StackPanel()
             .Orientation(Orientation.Horizontal)
             .Spacing(8.0)

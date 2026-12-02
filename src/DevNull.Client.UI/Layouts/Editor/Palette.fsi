@@ -16,6 +16,8 @@ open DevNull.Client.UiClock
 /// One command-only action the palette keeps outside the search dialog.
 type Command =
   | SwitchRef of LogKind
+  | OpenGuilds
+  | NewGuild
   | OpenNotifications
   | OpenPanel of EditorPanel.Tab
   | UseDefaultLayout
@@ -48,6 +50,10 @@ type Props<'env
   OnOpenCommit: string -> unit
   /// Opens a guild board tab for a guild row the dialog picked.
   OnOpenGuild: string -> unit
+  /// Opens the guild directory tab.
+  OnOpenGuilds: unit -> unit
+  /// Opens the create-guild dialog.
+  OnNewGuild: unit -> unit
   /// The editor has no organization tab; the callback keeps the route
   /// explicit instead of dropping it in the adapter.
   OnOpenOrg: string -> unit

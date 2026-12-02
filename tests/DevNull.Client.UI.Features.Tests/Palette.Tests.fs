@@ -12,6 +12,8 @@ let tests =
           "switch ref: Latest"
           "switch ref: Following"
           "switch ref: Trending"
+          "open buffer: GUILDS"
+          "new guild"
           "open panel: NOTIFICATIONS"
           "open panel: ACTIVITY"
           "open panel: REMOTES"

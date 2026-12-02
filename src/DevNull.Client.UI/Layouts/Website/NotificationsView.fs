@@ -619,6 +619,7 @@ module Parts =
           Tone = CommitCard.Accent
           Mentions = commit.Mentions
           OnOpenExternal = ValueNone
+          Guilds = commit.GuildMentions
         },
         commit.Body,
         commit.BodySegments

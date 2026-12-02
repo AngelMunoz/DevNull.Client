@@ -159,13 +159,17 @@ type MentionTone =
 /// The mention context one body shares: where a handle's hover card
 /// attaches, how its accent reads, the mentions the text confirms,
 /// and the host's opener for a link in the text, when the host has
-/// one. Without an opener a link stays accent text.
+/// one. Without an opener a link stays accent text. A hashtag the
+/// `Guilds` map names renders the guild chip instead of the search
+/// tag; the rest keep the search click.
 [<Struct>]
 type BodyArgs = {
   Flyout: Source voption
   Tone: MentionTone
   Mentions: Mention list
   OnOpenExternal: (string -> unit) voption
+  /// The guilds the body's hashtags name, by lowercase handle.
+  Guilds: Map<string, GuildSummary>
 }
 
 /// One body from its segments — the text with its mentions wrapped,

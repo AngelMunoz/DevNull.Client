@@ -277,7 +277,7 @@ let guildPage
 let scheduledPage
   (
     env:
-      #IProvideClock & #IProvideNonceSource & #IProvideSigner & #IProvideHttp & #IProvideSession & #IProvideUiClock & #IProvideLogging,
+      #IProvideClock & #IProvideNonceSource & #IProvideSigner & #IProvideHttp & #IProvideSession & #IProvideUiClock & #IProvideImageCache & #IProvideProfiles & #IProvideBrowser & #IProvideLogging,
     nav: INavigable,
     context: RouteContext
   ) : Control =

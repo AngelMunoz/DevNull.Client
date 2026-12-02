@@ -1,7 +1,10 @@
 module DevNull.Client.Components.CommitCard
 
 open System
+open System.IO
 open System.Text.RegularExpressions
+open System.Threading
+open System.Threading.Tasks
 open Avalonia
 open Avalonia.Automation
 open Avalonia.Controls
@@ -11,6 +14,8 @@ open Avalonia.Controls.Shapes
 open Avalonia.Input
 open Avalonia.Layout
 open Avalonia.Media
+open Avalonia.Media.Imaging
+open Avalonia.Threading
 open NXUI.Extensions
 open IcedTasks
 open FSharp.Control.Reactive
@@ -37,6 +42,7 @@ type BodyArgs = {
   Tone: MentionTone
   Mentions: Mention list
   OnOpenExternal: (string -> unit) voption
+  Guilds: Map<string, GuildSummary>
 }
 
 [<Struct>]
@@ -290,37 +296,200 @@ module Parts =
   let splitTags(text: string) : PlainPiece list =
     splitTagsFrom(text, []) |> List.rev
 
+  [<Struct>]
+  type InlineIconHook = {
+    Attach: unit -> unit
+    Detach: unit -> unit
+  }
+
+  [<Struct>]
+  type InlineCtx = {
+    Args: BodyArgs
+    Inlines: InlineCollection
+    Hooks: ResizeArray<InlineIconHook>
+  }
+
+  // InlineUIContainer children detach and re-attach on every TextBlock arrange
+  // pass, so icon load/cancel/dispose attaches to the outer TextBlock instead.
+  let inlineGuildIcon
+    (
+      guild: GuildSummary,
+      cache: ImageCacheService voption,
+      hooks: ResizeArray<InlineIconHook>
+    ) : Control =
+    let fallback: Control =
+      TextBlock()
+        .FontSize(12.0)
+        .HorizontalAlignment(HorizontalAlignment.Center)
+        .VerticalAlignment(VerticalAlignment.Center)
+        .Text(guild.Emoji)
+
+    let box =
+      Border()
+        .Width(14.0)
+        .Height(14.0)
+        .CornerRadius(CornerRadius 2.0)
+        .ClipToBounds(true)
+        .Child(fallback)
+
+    match guild.IconUrl, cache with
+    | Some url, ValueSome images ->
+      let current = ref(None: CancellationTokenSource option)
+      let shown = ref(None: Bitmap option)
+
+      let stop() =
+        current.Value
+        |> Option.iter(fun source ->
+          source.Cancel()
+          source.Dispose())
+
+        current.Value <- None
+
+      let drop() =
+        shown.Value |> Option.iter(fun bitmap -> bitmap.Dispose())
+        shown.Value <- None
+
+      let show(bitmap: Bitmap) =
+        drop()
+        shown.Value <- Some bitmap
+
+        box.Child <-
+          Avalonia.Controls
+            .Image()
+            .Source(bitmap)
+            .Width(14.0)
+            .Height(14.0)
+            .Stretch(Stretch.UniformToFill)
+
+      let start() =
+        stop()
+        let source = new CancellationTokenSource()
+        let token = source.Token
+        current.Value <- Some source
+
+        let work = asyncEx {
+          match! images.Get url with
+          | None -> ()
+          | Some _ when token.IsCancellationRequested -> ()
+          | Some bytes ->
+            let! _ =
+              Task.Run(fun () ->
+                let decoded =
+                  try
+                    use stream = new MemoryStream(bytes)
+                    Ok(Bitmap.DecodeToWidth(stream, 28))
+                  with ex ->
+                    Error ex.Message
+
+                match decoded with
+                | Ok bitmap ->
+                  Dispatcher.UIThread.Post(
+                    (fun () ->
+                      if token.IsCancellationRequested then
+                        bitmap.Dispose()
+                      else
+                        show bitmap),
+                    DispatcherPriority.Default
+                  )
+                | Error _ -> ())
+
+            return ()
+        }
+
+        Async.Start(work, token)
+
+      let detach() =
+        stop()
+        drop()
+        box.Child <- fallback
+
+      hooks.Add { Attach = start; Detach = detach }
+    | _ -> ()
+
+    box
+
+  let bindInlineIcons(block: TextBlock, hooks: ResizeArray<InlineIconHook>) =
+    if hooks.Count > 0 then
+      let all = hooks.ToArray()
+
+      block.AttachedToVisualTree.Add(fun _ ->
+        for hook in all do
+          hook.Attach())
+
+      block.DetachedFromVisualTree.Add(fun _ ->
+        for hook in all do
+          hook.Detach())
+
   // One #tag of the body: the accent color, and the click that
-  // searches it. Without a flyout source the tag stays accent text
-  // alone.
-  let tagInline(flyout: Source voption, tag: string) : Inline =
+  // searches it. A tag the body's guild map names renders the guild's
+  // chip instead — a pill whose click opens the guild — and without a
+  // flyout source the matched pill stays plain.
+  let tagInline(ctx: InlineCtx, tag: string) : Inline =
+    let args = ctx.Args
+    let handle = tag.TrimStart('#').ToLowerInvariant()
+    let guild = args.Guilds |> Map.tryFind handle
+
     let label = TextBlock().Name("HashtagTag").FontSize(bodyFontSize).Text(tag)
 
     label.Classes(Theme.name Theme.FgAccent) |> ignore
 
-    match flyout with
-    | ValueSome source ->
+    let tagContainer(child: Control) : Inline =
       InlineUIContainer(
-        Child =
-          Button()
-            .Classes(Theme.name Theme.GhostButton)
-            .MinHeight(0.0)
-            .Padding(0.0)
-            .Margin(0.0)
-            .BorderThickness(Thickness(0.0))
-            .Content(label)
-            .OnClickHandler(fun _ args ->
-              // A handled click never opens the thread behind the tag.
-              args.Handled <- true
+        Child = child,
+        BaselineAlignment = BaselineAlignment.TextBottom
+      )
 
-              source.OnOpenTag tag),
-        BaselineAlignment = BaselineAlignment.TextBottom
-      )
-    | ValueNone ->
-      InlineUIContainer(
-        Child = label,
-        BaselineAlignment = BaselineAlignment.TextBottom
-      )
+    let cache = args.Flyout |> ValueOption.map _.Cache
+
+    // The matched tag's pill: the guild's icon or emoji beside its name.
+    let guildPill(guild: GuildSummary) : Control =
+      Border()
+        .Classes(Theme.name Theme.Chip)
+        .CornerRadius(CornerRadius 999.0)
+        .Padding(6.0, 1.0)
+        .Child(
+          StackPanel()
+            .Orientation(Orientation.Horizontal)
+            .Spacing(4.0)
+            .VerticalAlignment(VerticalAlignment.Center)
+            .Children(
+              inlineGuildIcon(guild, cache, ctx.Hooks),
+              TextBlock().FontSize(11.0).Text(guild.Name)
+            )
+        )
+
+    match guild, args.Flyout with
+    | Some guild, ValueSome source ->
+      Button()
+        .Name("GuildMention")
+        .Classes(Theme.name Theme.GhostButton)
+        .MinHeight(0.0)
+        .Padding(0.0)
+        .Margin(0.0)
+        .BorderThickness(Thickness(0.0))
+        .Content(guildPill guild)
+        .OnClickHandler(fun _ args ->
+          // A handled click never opens the thread behind the chip.
+          args.Handled <- true
+
+          source.OnOpenGuild guild.Handle)
+      |> tagContainer
+    | Some guild, ValueNone -> tagContainer(guildPill guild)
+    | None, ValueSome source ->
+      Button()
+        .Classes(Theme.name Theme.GhostButton)
+        .MinHeight(0.0)
+        .Padding(0.0)
+        .Margin(0.0)
+        .BorderThickness(Thickness(0.0))
+        .Content(label)
+        .OnClickHandler(fun _ args ->
+          // A handled click never opens the thread behind the tag.
+          args.Handled <- true
+
+          source.OnOpenTag tag)
+      |> tagContainer
+    | None, ValueNone -> tagContainer label
 
   // One link of the body: the accent color, and the handled click
   // that opens it through the host. Without an opener the link
@@ -367,62 +536,55 @@ module Parts =
         inlineRun.FontFamily <- Theme.Fonts.emoji
         inlines.Add inlineRun |> ignore
 
-  let withTags(args: BodyArgs, plain: string, inlines: InlineCollection) =
+  let withTags(ctx: InlineCtx, plain: string) =
     splitTags plain
     |> List.iter(fun piece ->
       match piece with
-      | Prose prose -> addEmojiRuns(inlines, prose)
-      | Tag tag -> inlines.Add(tagInline(args.Flyout, tag)) |> ignore)
+      | Prose prose -> addEmojiRuns(ctx.Inlines, prose)
+      | Tag tag -> ctx.Inlines.Add(tagInline(ctx, tag)) |> ignore)
 
   // One plain run with its links wrapped: prose runs beside link
   // inlines, and hashtags ride inside the prose.
-  let withLinks(args: BodyArgs, plain: string, inlines: InlineCollection) =
+  let withLinks(ctx: InlineCtx, plain: string) =
     DevNull.Client.Core.RemotesText.splitLinks plain
     |> List.iter(fun piece ->
       match piece with
-      | DevNull.Client.Core.RemotesText.Prose prose ->
-        withTags(args, prose, inlines)
+      | DevNull.Client.Core.RemotesText.Prose prose -> withTags(ctx, prose)
       | DevNull.Client.Core.RemotesText.Link url ->
-        inlines.Add(urlInline(args, url)) |> ignore)
+        ctx.Inlines.Add(urlInline(ctx.Args, url)) |> ignore)
 
   // The body text with its mentions wrapped, flowing the way the
   // site's inline links do. Links split before hashtags, so a
   // fragment or a handle inside an address never tokenizes.
   let textWithMentions(args: BodyArgs, text: string) : Control =
+    let block =
+      TextBlock().FontSize(bodyFontSize).TextWrapping(TextWrapping.Wrap)
+
+    let inlines = InlineCollection()
+    block.Inlines <- inlines
+    let hooks = ResizeArray<InlineIconHook>()
+
+    let ctx: InlineCtx = {
+      Args = args
+      Inlines = inlines
+      Hooks = hooks
+    }
+
     match args.Mentions with
     | [] ->
       match DevNull.Client.Core.RemotesText.splitLinks text with
-      | [ DevNull.Client.Core.RemotesText.Prose plain ] ->
-        let block =
-          TextBlock().FontSize(bodyFontSize).TextWrapping(TextWrapping.Wrap)
-
-        let inlines = InlineCollection()
-        block.Inlines <- inlines
-        withTags(args, plain, inlines)
-        block
-      | _ ->
-        let block =
-          TextBlock().FontSize(bodyFontSize).TextWrapping(TextWrapping.Wrap)
-
-        let inlines = InlineCollection()
-        block.Inlines <- inlines
-        withLinks(args, text, inlines)
-        block
+      | [ DevNull.Client.Core.RemotesText.Prose plain ] -> withTags(ctx, plain)
+      | _ -> withLinks(ctx, text)
     | mentions ->
-      let block =
-        TextBlock().FontSize(bodyFontSize).TextWrapping(TextWrapping.Wrap)
-
-      let inlines = InlineCollection()
-      block.Inlines <- inlines
-
       splitMentions(text, mentions)
       |> List.iter(fun piece ->
         match piece with
-        | Plain plain -> withLinks(args, plain, inlines)
+        | Plain plain -> withLinks(ctx, plain)
         | Handle mention ->
           inlines.Add(handleInline(args.Flyout, args.Tone, mention)) |> ignore)
 
-      block
+    bindInlineIcons(block, hooks)
+    block
 
   let segmentView(args: BodyArgs, segment: Segment) : Control =
     match segment with
@@ -478,6 +640,22 @@ module Parts =
         for segment in segments -> segmentView(args, segment)
       |]
 
+  let mergePostedGuild
+    (posted: GuildSummary option, mentions: Map<string, GuildSummary>)
+    : Map<string, GuildSummary> =
+    match posted with
+    | Some guild ->
+      let key = guild.Handle.ToLowerInvariant()
+
+      if Map.containsKey key mentions then
+        mentions
+      else
+        mentions |> Map.add key guild
+    | None -> mentions
+
+  let inline commitGuilds(commit: Commit) =
+    mergePostedGuild(commit.Guild, commit.GuildMentions)
+
   // The body over any source: the segments with their mentions, the
   // plain text when the payload carries no segments.
   let bodyOf
@@ -489,6 +667,7 @@ module Parts =
         Tone = Accent
         Mentions = commit.Mentions
         OnOpenExternal = opener
+        Guilds = commitGuilds commit
       },
       commit.Body,
       commit.BodySegments
@@ -526,6 +705,8 @@ module Parts =
                   Tone = Accent
                   Mentions = []
                   OnOpenExternal = ValueSome props.OnOpenExternal
+                  Guilds =
+                    mergePostedGuild(commit.Guild, translated.GuildMentions)
                 },
                 commit.Body,
                 translated.BodySegments
@@ -776,6 +957,7 @@ module Parts =
                   Tone = Accent
                   Mentions = commit.Mentions
                   OnOpenExternal = ValueSome props.OnOpenExternal
+                  Guilds = commitGuilds commit
                 },
                 commit,
                 4
@@ -859,35 +1041,51 @@ module Parts =
     let noun = if count = 1 then "vote" else "votes"
     $"{shortCount count} {noun}"
 
-  // One option label's facts: the text, the mentions the body links,
-  // whether the viewer's check follows it, and the hover source.
+  // One option label's facts: the text, the mentions and guilds the
+  // option links, whether the viewer's check follows it, and the
+  // hover source.
   [<Struct>]
   type LabelSpec = {
     Text: string
     Mentions: Mention list
+    Guilds: Map<string, GuildSummary>
     Marked: bool
     Flyout: Source voption
   }
 
-  // One option label with the mentions the body links and, once the
-  // option is the viewer's, the check mark that follows it inline.
+  // One option label with the mentions and guild chips the option
+  // links and, once the option is the viewer's, the check mark that
+  // follows it inline.
   let optionLabel(spec: LabelSpec) : Control =
     let block =
-      if not spec.Marked && spec.Mentions.IsEmpty then
+      if not spec.Marked && spec.Mentions.IsEmpty && spec.Guilds.IsEmpty then
         TextBlock().TextWrapping(TextWrapping.Wrap)
       else
         TextBlock().FontSize(bodyFontSize).TextWrapping(TextWrapping.Wrap)
 
     let inlines = InlineCollection()
     block.Inlines <- inlines
+    let hooks = ResizeArray<InlineIconHook>()
+
+    let ctx: InlineCtx = {
+      Args = {
+        Flyout = spec.Flyout
+        Tone = Accent
+        Mentions = spec.Mentions
+        OnOpenExternal = ValueNone
+        Guilds = spec.Guilds
+      }
+      Inlines = inlines
+      Hooks = hooks
+    }
 
     match spec.Mentions with
-    | [] -> addEmojiRuns(inlines, spec.Text)
+    | [] -> withTags(ctx, spec.Text)
     | _ ->
       splitMentions(spec.Text, spec.Mentions)
       |> List.iter(fun piece ->
         match piece with
-        | Plain plain -> addEmojiRuns(inlines, plain)
+        | Plain plain -> withTags(ctx, plain)
         | Handle mention ->
           inlines.Add(handleInline(spec.Flyout, Accent, mention)) |> ignore)
 
@@ -904,6 +1102,7 @@ module Parts =
       inlineControl.BaselineAlignment <- BaselineAlignment.Center
       inlines.Add(inlineControl) |> ignore
 
+    bindInlineIcons(block, hooks)
     block
 
   // One result row: the bar the server's share fills, the label, and
@@ -922,6 +1121,7 @@ module Parts =
       optionLabel {
         Text = option.Label
         Mentions = ctx.Commit.Mentions
+        Guilds = option.GuildMentions
         Marked = option.Voted
         Flyout = ctx.Flyout
       }
@@ -995,6 +1195,7 @@ module Parts =
       optionLabel {
         Text = option.Label
         Mentions = ctx.Commit.Mentions
+        Guilds = option.GuildMentions
         Marked = false
         Flyout = ctx.Flyout
       }

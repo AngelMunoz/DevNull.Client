@@ -599,6 +599,7 @@ let bubble(props: BubbleProps) : Control =
         Tone = if mine then CommitCard.OnFill else CommitCard.Accent
         Mentions = who.Mentions
         OnOpenExternal = props.OnOpenExternal
+        Guilds = who.GuildMentions
       },
       who.Body,
       who.BodySegments
@@ -787,6 +788,7 @@ let stagedBubble(onRetry: PendingSend -> unit, pending: PendingSend) : Control =
           Tone = CommitCard.Accent
           Mentions = []
           OnOpenExternal = ValueNone
+          Guilds = Map.empty
         },
         text,
         []

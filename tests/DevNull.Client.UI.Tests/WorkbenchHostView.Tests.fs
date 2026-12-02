@@ -42,6 +42,7 @@ let private queueEntry: ScheduledCommit = {
   ScheduledAt = now.AddDays 1.0
   SubmittedAt = None
   Status = StillScheduled
+  GuildMentions = Map.empty
 }
 
 let private stagingOf(stagingOpen: bool) : Staging.Model =

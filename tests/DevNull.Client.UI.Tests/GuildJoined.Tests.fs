@@ -58,6 +58,7 @@ let private makeCommit
     Translation = None
     Guild = None
     JoinedGuild = None
+    GuildMentions = Map.empty
   }
 
 let private textTop(window: Window, text: string) : float option =

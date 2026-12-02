@@ -1292,6 +1292,21 @@ module Parts =
         args.Handled <- true
         dispatch(State.BoardPinToggled(slot.Commit, not slot.Pinned)))
 
+  // One reply row's affordance: the ghost button that opens the
+  // thread the reply answers. It takes the pin's place on a reply,
+  // which the board never pins.
+  let viewThreadButton(nav: INavigable, commit: Commit) : Control =
+    Button()
+      .Name($"ViewThread_{commit.Id}")
+      .Classes(Theme.name Theme.GhostButton)
+      .Padding(8.0, 2.0)
+      .FontSize(12.0)
+      .Content(TextBlock().Text("View full thread"))
+      .OnClickHandler(fun _ args ->
+        args.Handled <- true
+
+        Navigation.go(nav, "/commit/" + Uri.EscapeDataString commit.Id, ignore))
+
 let view
   (props: Props<'env>)
   (model: IObservable<State.Model>)
@@ -1600,6 +1615,15 @@ let view
               pinnedMarker()
             )
           :> Control
+        | _, LiveCommit commit when Option.isSome commit.ParentId ->
+          DockPanel()
+            .Margin(16.0, 8.0, 16.0, 0.0)
+            .LastChildFill(true)
+            .Children(
+              Parts.viewThreadButton(props.Nav, commit).DockRight(),
+              pinnedMarker()
+            )
+          :> Control
         | _ -> pinnedMarker().Margin(16.0, 8.0, 16.0, 0.0) :> Control
 
       StackPanel().Children(bar, card node)
@@ -1623,6 +1647,16 @@ let view
                   dispatch
                 )
               )
+          )
+      | _, LiveCommit commit when Option.isSome commit.ParentId ->
+        StackPanel()
+          .Children(
+            card node,
+            StackPanel()
+              .Orientation(Orientation.Horizontal)
+              .HorizontalAlignment(HorizontalAlignment.Right)
+              .Margin(16.0, 0.0, 16.0, 4.0)
+              .Children(Parts.viewThreadButton(props.Nav, commit))
           )
       | _ -> card node
     | UnseenDivider -> unseenDivider()

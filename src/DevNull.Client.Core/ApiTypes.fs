@@ -166,10 +166,18 @@ type Mention = {
   Kind: MentionKind
 }
 
+type GuildSummary = {
+  Handle: string
+  Name: string
+  Emoji: string
+  IconUrl: string option
+}
+
 /// One body as a translation carries it: the segments a page shows.
 type TranslatedBody = {
   BodySegments: Segment list
   PreviewSegments: Segment list option
+  GuildMentions: Map<string, GuildSummary>
 }
 
 /// One commit in the language the person asked for, as the site shows it.
@@ -219,6 +227,7 @@ type PollOption = {
   VotesCount: int option
   Voted: bool
   Percentage: int option
+  GuildMentions: Map<string, GuildSummary>
 }
 
 type Poll = {
@@ -311,13 +320,6 @@ module Author =
     id author = viewerId
     || (isOrganization author && List.contains (handle author) orgHandles)
 
-type GuildSummary = {
-  Handle: string
-  Name: string
-  Emoji: string
-  IconUrl: string option
-}
-
 type Guild = {
   Handle: string
   Name: string
@@ -384,6 +386,7 @@ type Commit = {
   Translation: CommitTranslation option
   Guild: GuildSummary option
   JoinedGuild: string option
+  GuildMentions: Map<string, GuildSummary>
 }
 
 and CommitNode =
@@ -681,6 +684,7 @@ type ScheduledCommit = {
   ScheduledAt: DateTimeOffset
   SubmittedAt: DateTimeOffset option
   Status: ScheduledStatus
+  GuildMentions: Map<string, GuildSummary>
 }
 
 type ScheduledPage = {
@@ -1015,6 +1019,7 @@ type Message = {
   Subject: User option
   PinnedAt: DateTimeOffset option
   CreatedAt: DateTimeOffset
+  GuildMentions: Map<string, GuildSummary>
 }
 
 type OrgMember = { User: User; Role: OrgRole option }
@@ -1101,6 +1106,7 @@ type CommitPreview = {
   BodySegments: Segment list
   PreviewSegments: Segment list option
   Mentions: Mention list
+  GuildMentions: Map<string, GuildSummary>
 }
 
 /// The signed-in user's remotes settings, as GET /api/v1/me reports
@@ -1573,6 +1579,46 @@ let mentionDecoder(element: JsonElement) = decode {
   }
 }
 
+let guildSummaryDecoder
+  (element: JsonElement)
+  : Result<GuildSummary, JDeck.DecodeError> = decode {
+  let! handle = Required.Property.get ("handle", Required.string) element
+  let! name = Required.Property.get ("name", Required.string) element
+
+  let! emoji =
+    Optional.Property.get ("emoji", Optional.string) element
+    |> Result.map(Option.flatten >> Option.defaultValue "")
+
+  let! iconUrl =
+    Optional.Property.get ("icon_url", Optional.string) element
+    |> Result.map Option.flatten
+
+  return {
+    Handle = handle
+    Name = name
+    Emoji = emoji
+    IconUrl = iconUrl
+  }
+}
+
+// The guilds one body's hashtags name, keyed by lowercase handle.
+// Empty sets arrive as an empty array, an empty object, or null;
+// unreadable values yield an empty map rather than failing the
+// enclosing commit, message, poll, preview, or scheduled item.
+let guildMentionsDecoder
+  (element: JsonElement)
+  : Result<Map<string, GuildSummary>, JDeck.DecodeError> =
+  match element.ValueKind with
+  | JsonValueKind.Object ->
+    element.EnumerateObject()
+    |> Seq.choose(fun property ->
+      match guildSummaryDecoder property.Value with
+      | Ok summary -> Some(property.Name, summary)
+      | Error _ -> None)
+    |> Map.ofSeq
+    |> Ok
+  | _ -> Ok Map.empty
+
 let translatedBodyDecoder(element: JsonElement) = decode {
   let! bodySegments =
     Required.Property.list ("body_segments", segmentDecoder) element
@@ -1583,9 +1629,14 @@ let translatedBodyDecoder(element: JsonElement) = decode {
       element
     |> Result.map Option.flatten
 
+  let! guildMentions =
+    Optional.Property.get ("guild_mentions", guildMentionsDecoder) element
+    |> Result.map(Option.defaultValue Map.empty)
+
   return {
     BodySegments = bodySegments
     PreviewSegments = previewSegments
+    GuildMentions = guildMentions
   }
 }
 
@@ -1747,12 +1798,17 @@ let pollOptionDecoder(element: JsonElement) = decode {
     Optional.Property.get ("percentage", Optional.int) element
     |> Result.map Option.flatten
 
+  let! guildMentions =
+    Optional.Property.get ("guild_mentions", guildMentionsDecoder) element
+    |> Result.map(Option.defaultValue Map.empty)
+
   return {
     Id = id
     Label = label
     VotesCount = votesCount
     Voted = voted
     Percentage = percentage
+    GuildMentions = guildMentions
   }
 }
 
@@ -2073,25 +2129,6 @@ let organizationProfileDecoder(element: JsonElement) = decode {
 }
 
 
-let guildSummaryDecoder
-  (element: JsonElement)
-  : Result<GuildSummary, JDeck.DecodeError> = decode {
-  let! handle = Required.Property.get ("handle", Required.string) element
-  let! name = Required.Property.get ("name", Required.string) element
-  let! emoji = Required.Property.get ("emoji", Required.string) element
-
-  let! iconUrl =
-    Optional.Property.get ("icon_url", Optional.string) element
-    |> Result.map Option.flatten
-
-  return {
-    Handle = handle
-    Name = name
-    Emoji = emoji
-    IconUrl = iconUrl
-  }
-}
-
 let guildDecoder(element: JsonElement) : Result<Guild, JDeck.DecodeError> =
   decode {
     let! handle = Required.Property.get ("handle", Required.string) element
@@ -2279,6 +2316,10 @@ let rec commitDecoder
     Optional.Property.get ("joined_guild", Optional.string) element
     |> Result.map Option.flatten
 
+  let! guildMentions =
+    Optional.Property.get ("guild_mentions", guildMentionsDecoder) element
+    |> Result.map(Option.defaultValue Map.empty)
+
   return {
     Id = id
     ShortHash = shortHash
@@ -2306,6 +2347,7 @@ let rec commitDecoder
     Translation = translation
     Guild = guild
     JoinedGuild = joinedGuild
+    GuildMentions = guildMentions
   }
 }
 
@@ -2323,12 +2365,9 @@ and replyPreviewDecoder
 and commitNodeDecoder
   (element: JsonElement)
   : Result<CommitNode, JDeck.DecodeError> =
-  JDeck.Decode.Decode.oneOf
-    [
-      fun el -> commitDecoder el |> Result.map LiveCommit
-      fun el -> tombstoneDecoder el |> Result.map Tombstone
-    ]
-    element
+  match Optional.Property.get ("deleted_at", Optional.string) element with
+  | Ok(Some(Some _)) -> tombstoneDecoder element |> Result.map Tombstone
+  | _ -> commitDecoder element |> Result.map LiveCommit
 
 let pageLinksDecoder(element: JsonElement) = decode {
   let! first =
@@ -3015,6 +3054,10 @@ let messageDecoder(element: JsonElement) = decode {
   let! createdAt =
     Required.Property.get ("created_at", Required.dateTimeOffset) element
 
+  let! guildMentions =
+    Optional.Property.get ("guild_mentions", guildMentionsDecoder) element
+    |> Result.map(Option.defaultValue Map.empty)
+
   return {
     Id = id
     UserId = userId
@@ -3034,6 +3077,7 @@ let messageDecoder(element: JsonElement) = decode {
     Subject = subject
     PinnedAt = pinnedAt
     CreatedAt = createdAt
+    GuildMentions = guildMentions
   }
 }
 
@@ -3366,11 +3410,16 @@ let commitPreviewDataDecoder(element: JsonElement) = decode {
 
   let! mentions = Required.Property.list ("mentions", mentionDecoder) element
 
+  let! guildMentions =
+    Optional.Property.get ("guild_mentions", guildMentionsDecoder) element
+    |> Result.map(Option.defaultValue Map.empty)
+
   return {
     Body = body
     BodySegments = bodySegments
     PreviewSegments = previewSegments
     Mentions = mentions
+    GuildMentions = guildMentions
   }
 }
 
@@ -3409,6 +3458,10 @@ let scheduledCommitDecoder(element: JsonElement) = decode {
     Required.Property.get ("status", Required.string) element
     |> Result.map ScheduledStatuses.parse
 
+  let! guildMentions =
+    Optional.Property.get ("guild_mentions", guildMentionsDecoder) element
+    |> Result.map(Option.defaultValue Map.empty)
+
   return {
     Id = id
     Body = body
@@ -3419,6 +3472,7 @@ let scheduledCommitDecoder(element: JsonElement) = decode {
     ScheduledAt = scheduledAt
     SubmittedAt = submittedAt
     Status = status
+    GuildMentions = guildMentions
   }
 }
 

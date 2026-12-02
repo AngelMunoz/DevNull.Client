@@ -370,6 +370,7 @@ module Parts =
                     Tone = CommitCard.Accent
                     Mentions = props.Commit.Mentions
                     OnOpenExternal = ValueNone
+                    Guilds = props.Commit.GuildMentions
                   },
                   props.Commit.Body,
                   props.Commit.BodySegments

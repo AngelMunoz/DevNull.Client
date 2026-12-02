@@ -39,6 +39,7 @@ let german: CommitTranslation = {
     Some {
       BodySegments = [ TextSegment "Good morning" ]
       PreviewSegments = None
+      GuildMentions = Map.empty
     }
 }
 
@@ -85,6 +86,7 @@ let commitOf(translation: CommitTranslation option) : Commit = {
   Translation = translation
   Guild = None
   JoinedGuild = None
+  GuildMentions = Map.empty
 }
 
 let startShellWithTranslations

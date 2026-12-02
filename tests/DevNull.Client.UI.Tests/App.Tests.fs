@@ -4394,6 +4394,7 @@ let tests =
                   Tone = CommitCard.Accent
                   Mentions = mentions
                   OnOpenExternal = ValueNone
+                  Guilds = Map.empty
                 },
                 "Thanks @octocat, #fsharp https://example.com/x",
                 [
@@ -4479,6 +4480,7 @@ let tests =
                   Tone = CommitCard.Accent
                   Mentions = commit.Mentions
                   OnOpenExternal = ValueNone
+                  Guilds = commit.GuildMentions
                 },
                 commit.Body,
                 commit.BodySegments
@@ -4567,6 +4569,7 @@ let tests =
                   Tone = CommitCard.Accent
                   Mentions = []
                   OnOpenExternal = ValueNone
+                  Guilds = Map.empty
                 },
                 "",
                 [
@@ -4697,6 +4700,7 @@ let tests =
                   Tone = CommitCard.Accent
                   Mentions = []
                   OnOpenExternal = ValueSome opened.Add
+                  Guilds = Map.empty
                 },
                 "",
                 [ CodeSegment "https://example.com" ]
@@ -4744,6 +4748,7 @@ let tests =
           Subject = None
           PinnedAt = None
           CreatedAt = DateTimeOffset(2026, 10, 20, 4, 17, 19, TimeSpan.Zero)
+          GuildMentions = Map.empty
         }
 
         let preview: LinkPreview = {
@@ -8574,6 +8579,7 @@ let tests =
             Translation = None
             Guild = None
             JoinedGuild = None
+            GuildMentions = Map.empty
           }
 
           // The row sits in a 360-wide host: the identity line must trim

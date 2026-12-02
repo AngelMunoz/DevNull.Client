@@ -263,6 +263,8 @@ type Mention = {
 type TranslatedBody = {
   BodySegments: Segment list
   PreviewSegments: Segment list option
+  /// The guilds the body's hashtags name, by lowercase handle.
+  GuildMentions: Map<string, GuildSummary>
 }
 
 /// One commit in the language the person asked for, as the site shows it.
@@ -316,6 +318,8 @@ type PollOption = {
   VotesCount: int option
   Voted: bool
   Percentage: int option
+  /// The guilds the label's hashtags name, by lowercase handle.
+  GuildMentions: Map<string, GuildSummary>
 }
 
 /// One poll.
@@ -406,6 +410,8 @@ type Commit = {
   Guild: GuildSummary option
   /// The handle of the joined guild this commit surfaced from, when it did.
   JoinedGuild: string option
+  /// The guilds the body's hashtags name, by lowercase handle.
+  GuildMentions: Map<string, GuildSummary>
 }
 
 /// A commit or a tombstone, as lists and ancestors return them.
@@ -451,11 +457,13 @@ type Page<'value> = {
 }
 
 /// One page of a guild's board, as GET /api/v1/guilds/{handle} answers
-/// it: thirty root commits a numbered page, newest first, with the
-/// guild row, the pinned commit, and whether the viewer moderates. The
-/// board is a simple paginator: no total and no last page, only the
-/// next link, so `HasMore` reads that link. The pinned commit keeps its
-/// place among the items and also rides beside them.
+/// it: thirty items a numbered page, newest first, matching replies
+/// riding beside root commits — a reply carries `parent_id` and
+/// `parent`, a live commit or a tombstone — with the guild row, the
+/// pinned commit, and whether the viewer moderates. The board is a
+/// simple paginator: no total and no last page, only the next link, so
+/// `HasMore` reads that link. The pinned commit keeps its place among
+/// the items and also rides beside them.
 type GuildBoard = {
   Items: CommitNode list
   CurrentPage: int
@@ -677,6 +685,9 @@ type ScheduledCommit = {
   ScheduledAt: DateTimeOffset
   SubmittedAt: DateTimeOffset option
   Status: ScheduledStatus
+  /// The guilds the body's hashtags name, by lowercase handle; none
+  /// once the body is hidden.
+  GuildMentions: Map<string, GuildSummary>
 }
 
 /// One page of the scheduled queue: offset pagination, twenty a page,
@@ -949,6 +960,8 @@ type Message = {
   Subject: User option
   PinnedAt: DateTimeOffset option
   CreatedAt: DateTimeOffset
+  /// The guilds the body's hashtags name, by lowercase handle.
+  GuildMentions: Map<string, GuildSummary>
 }
 
 /// One member of an org, as the inbox shows them.
@@ -1113,6 +1126,8 @@ type CommitPreview = {
   BodySegments: Segment list
   PreviewSegments: Segment list option
   Mentions: Mention list
+  /// The guilds the body's hashtags name, by lowercase handle.
+  GuildMentions: Map<string, GuildSummary>
 }
 
 /// What the settings read carries: where times show, the language commits

@@ -795,9 +795,10 @@ module Guilds =
       and Rejected<'e>
       and DecodeError<'e>
 
-  /// Reads one page of a guild's board, thirty root commits a page,
-  /// newest first, with the guild row, the pinned commit, and the
-  /// moderator fact. A paused guild still reads; only posting refuses.
+  /// Reads one page of a guild's board, thirty items a page, newest
+  /// first, matching replies riding beside root commits, with the
+  /// guild row, the pinned commit, and the moderator fact. A paused
+  /// guild still reads; only posting refuses.
   val show:
     env: 'env * request: ShowRequest -> Async<Result<GuildBoard, 'e>>
       when 'env :> IProvideClock

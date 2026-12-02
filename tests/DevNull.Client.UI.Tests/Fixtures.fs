@@ -2928,3 +2928,222 @@ let guildMembershipApi() =
       (match accountAnswer request with
        | ValueSome answer -> answer
        | ValueNone -> ok "{}"))
+
+/// One commit whose hashtags name the Rustaceans board and a tag no
+/// guild owns: `guild_mentions` carries only the guild that exists.
+let guildMentionCommitJson =
+  commitJson
+    .Replace(
+      "\"body\":\"It was DNS.\"",
+      "\"body\":\"Pairing on the borrow checker. #rust and #nosuchguild.\""
+    )
+    .Replace(
+      "\"body_segments\":[]",
+      "\"body_segments\":[{\"type\":\"text\",\"text\":\"Pairing on the borrow checker. #rust and #nosuchguild.\"}]"
+    )
+    .Replace(
+      "\"status\":\"approved\"",
+      "\"status\":\"approved\",\"guild_mentions\":{\"rust\":{\"handle\":\"rust\",\"name\":\"Rustaceans\",\"emoji\":\"🦀\",\"icon_url\":null}}"
+    )
+
+/// One log page whose commit carries a matched and an unmatched
+/// hashtag.
+let guildMentionsLogJson =
+  sprintf
+    "{\"data\":[%s],\"links\":{},\"meta\":{\"per_page\":20,\"next_cursor\":null,\"prev_cursor\":null},\"log\":\"latest\",\"is_ranked\":false,\"new_commits_count\":null,\"suggestions\":[]}"
+    guildMentionCommitJson
+
+/// The Rustaceans guild row the boards serve.
+let rustGuildRowJson =
+  """{"handle":"rust","name":"Rustaceans","emoji":"🦀","icon_url":null,"description":"Systems programming without the footguns.","member_count":412,"is_joined":true,"is_muted":false,"is_paused":false,"html_url":"https://dev-null.sh/guilds/rust"}"""
+
+/// Ada's board commit: the live parent one board reply answers.
+let adaCommitJson =
+  """{"id":"018f4c1e-8002-7c3a-9b2d-5e6f7a8b9c0d","short_hash":"100a002","body":"Clippy pedantic caught a subtle bug.","body_segments":[],"preview_segments":null,"mentions":[],"parent_id":null,"quoted_commit_id":null,"html_url":"https://dev-null.sh/@ada/018f4c1e-8002-7c3a-9b2d-5e6f7a8b9c0d","created_at":"2026-10-20T04:20:00Z","stars_count":3,"replies_count":0,"status":"approved","is_pinned":false,"pasteis_count":0,"starred":false,"author":{"id":"01a151db-7fee-727b-a7ce-c911a7550003","handle":"ada","name":"Ada","avatar_url":null,"lane":4},"images":[]}"""
+
+/// One board reply of the viewer, answering Ada's commit. The canned
+/// image rides out: the reply stays one text row.
+let boardReplyJson =
+  commitJson
+    .Replace(
+      "\"parent_id\":null",
+      "\"parent_id\":\"018f4c1e-8001-7c3a-9b2d-5e6f7a8b9c0d\",\"parent\":"
+      + adaCommitJson
+    )
+    .Replace(
+      "\"images\":[{\"id\":\"018f4c1e-img0-7c3a-9b2d-5e6f7a8b9c0d\",\"width\":1600,\"height\":900,\"description\":\"a diagram\",\"url\":\"https://dev-null.sh/commit-images/018f4c1e-img0-7c3a-9b2d-5e6f7a8b9c0d\"}]",
+      "\"images\":[]"
+    )
+
+/// One board reply whose parent the author deleted: the tombstone the
+/// wire keeps for replies that still have children.
+let deletedParentReplyJson =
+  """{"id":"018f4c1e-8005-7c3a-9b2d-5e6f7a8b9c0d","short_hash":"100a005","body":"Asking the deleted thread again.","body_segments":[],"preview_segments":null,"mentions":[],"parent_id":"018f4c1e-8004-7c3a-9b2d-5e6f7a8b9c0d","parent":{"id":"018f4c1e-8004-7c3a-9b2d-5e6f7a8b9c0d","parent_id":null,"deleted_at":"2026-10-20T04:00:00Z","replies_count":1},"quoted_commit_id":null,"html_url":"https://dev-null.sh/@octocat/018f4c1e-8005-7c3a-9b2d-5e6f7a8b9c0d","created_at":"2026-10-20T04:10:00Z","stars_count":0,"replies_count":0,"status":"approved","is_pinned":false,"pasteis_count":0,"starred":false,"author":{"id":"01a151db-7fee-727b-a7ce-c911a7556242","handle":"octocat","name":"The Octocat","avatar_url":null,"lane":3},"images":[]}"""
+
+/// One moderator board page: a top-level commit that takes a pin, one
+/// reply with a live parent, and one whose parent stands deleted.
+let rustRepliesBoardJson =
+  sprintf
+    """{"data":[%s,%s,%s],"links":{"next":null},"meta":{"current_page":1,"per_page":30},"guild":%s,"pinned_commit":null,"can_moderate":true}"""
+    """{"id":"018f4c1e-8001-7c3a-9b2d-5e6f7a8b9c0d","short_hash":"100a001","body":"Borrow checker saved my weekend.","body_segments":[],"preview_segments":null,"mentions":[],"parent_id":null,"quoted_commit_id":null,"html_url":"https://dev-null.sh/@kai-kou/018f4c1e-8001-7c3a-9b2d-5e6f7a8b9c0d","created_at":"2026-10-20T04:25:00Z","stars_count":5,"replies_count":2,"status":"approved","is_pinned":false,"pasteis_count":0,"starred":false,"author":{"id":"01a151db-7fee-727b-a7ce-c911a7550002","handle":"kai-kou","name":"Kai","avatar_url":null,"lane":2},"images":[],"guild":{"handle":"rust","name":"Rustaceans","emoji":"🦀","icon_url":null}}"""
+    boardReplyJson
+    deletedParentReplyJson
+    rustGuildRowJson
+
+/// The api of the guild mention tests: the log carries the matched and
+/// the unmatched hashtag, the Rustaceans board reads, and the search
+/// answers empty.
+let guildMentionsApi() =
+  FakeApi(fun request ->
+    if
+      request.Method = "GET"
+      && request.Target.StartsWith "/api/v1/guilds/rust/members"
+    then
+      ok guildMembersPageJson
+    elif
+      request.Method = "GET" && request.Target.StartsWith "/api/v1/guilds/rust"
+    then
+      ok rustGuildBoardJson
+    elif request.Target = "/api/v1/me/guilds" then
+      ok joinedGuildsJson
+    elif request.Target.StartsWith "/api/v1/log/" then
+      ok guildMentionsLogJson
+    else
+      (match accountAnswer request with
+       | ValueSome answer -> answer
+       | ValueNone -> ok "{}"))
+
+/// The api of the board reply tests: the moderator Rustaceans board
+/// with its replies, the reply's own thread read, and the sidebar's
+/// joined guilds.
+let guildRepliesApi() =
+  FakeApi(fun request ->
+    if request.Method = "GET" && request.Target = "/api/v1/me/guilds" then
+      ok joinedGuildsJson
+    elif
+      request.Method = "GET"
+      && request.Target.StartsWith "/api/v1/guilds/rust/members"
+    then
+      ok guildMembersPageJson
+    elif
+      request.Method = "GET" && request.Target.StartsWith "/api/v1/guilds/rust"
+    then
+      ok rustRepliesBoardJson
+    elif
+      request.Method = "GET"
+      && request.Target.StartsWith
+        "/api/v1/commits/018f4c1e-6f8a-7c3a-9b2d-5e6f7a8b9c0d/replies"
+    then
+      ok repliesPageJson
+    elif
+      request.Method = "GET"
+      && request.Target.StartsWith
+        "/api/v1/commits/018f4c1e-6f8a-7c3a-9b2d-5e6f7a8b9c0d"
+    then
+      ok threadPageJson
+    elif request.Target.StartsWith "/api/v1/log/" then
+      ok logPageJson
+    else
+      (match accountAnswer request with
+       | ValueSome answer -> answer
+       | ValueNone -> ok "{}"))
+
+/// One commit whose open poll carries a guild mention in its first option.
+let guildMentionPollCommitJson =
+  let poll =
+    sprintf
+      """{"id":"018f4c1e-poll-7c3a-9b2d-5e6f7a8b9c0d","closes_at":"%s","is_closed":false,"has_voted":false,"total_votes":null,"options":[{"id":"o1","label":"Pair on #rust","votes_count":null,"voted":false,"percentage":null,"guild_mentions":{"rust":{"handle":"rust","name":"Rustaceans","emoji":"🦀","icon_url":null}}},{"id":"o2","label":"Stay put","votes_count":null,"voted":false,"percentage":null}]}"""
+      (pollClosesAt.ToString("o"))
+
+  commitJson.Replace(
+    "\"status\":\"approved\"",
+    $"\"status\":\"approved\",\"poll\":{poll}"
+  )
+
+/// One log page whose commit carries a poll option guild mention.
+let guildMentionPollLogJson =
+  sprintf
+    "{\"data\":[%s],\"links\":{},\"meta\":{\"per_page\":20,\"next_cursor\":null,\"prev_cursor\":null},\"log\":\"latest\",\"is_ranked\":false,\"new_commits_count\":null,\"suggestions\":[]}"
+    guildMentionPollCommitJson
+
+/// The api of the poll-option guild mention test.
+let guildMentionPollApi() =
+  FakeApi(fun request ->
+    if
+      request.Method = "GET"
+      && request.Target.StartsWith "/api/v1/guilds/rust/members"
+    then
+      ok guildMembersPageJson
+    elif
+      request.Method = "GET" && request.Target.StartsWith "/api/v1/guilds/rust"
+    then
+      ok rustGuildBoardJson
+    elif request.Target = "/api/v1/me/guilds" then
+      ok joinedGuildsJson
+    elif request.Target.StartsWith "/api/v1/log/" then
+      ok guildMentionPollLogJson
+    else
+      (match accountAnswer request with
+       | ValueSome answer -> answer
+       | ValueNone -> ok "{}"))
+
+/// One scheduled queue page whose entry carries a guild mention.
+let guildMentionScheduledListJson =
+  """{"data":[{"id":"018f5a1e-6f8a-7c3a-9b2d-5e6f7a8b9c0e","body":"Shipping to #rust tomorrow.","body_segments":[{"type":"text","text":"Shipping to #rust tomorrow."}],"preview_segments":null,"poll_options":null,"image_count":0,"scheduled_at":"2026-12-20T05:00:00+00:00","submitted_at":null,"status":"scheduled","guild_mentions":{"rust":{"handle":"rust","name":"Rustaceans","emoji":"🦀","icon_url":null}}}],"links":{},"meta":{"current_page":1,"from":1,"last_page":1,"path":"","per_page":20,"to":1,"total":1}}"""
+
+/// The api of the scheduled-commit guild mention test.
+let guildMentionScheduledApi() =
+  FakeApi(fun request ->
+    if request.Target.StartsWith "/api/v1/scheduled-commits" then
+      ok guildMentionScheduledListJson
+    elif
+      request.Method = "GET"
+      && request.Target.StartsWith "/api/v1/guilds/rust/members"
+    then
+      ok guildMembersPageJson
+    elif
+      request.Method = "GET" && request.Target.StartsWith "/api/v1/guilds/rust"
+    then
+      ok rustGuildBoardJson
+    elif request.Target = "/api/v1/me/guilds" then
+      ok joinedGuildsJson
+    elif request.Target.StartsWith "/api/v1/log/" then
+      ok logPageJson
+    else
+      (match accountAnswer request with
+       | ValueSome answer -> answer
+       | ValueNone -> ok "{}"))
+
+/// One commit whose guild mention carries a custom icon URL.
+let guildMentionIconCommitJson =
+  commitJson
+    .Replace("\"body\":\"It was DNS.\"", "\"body\":\"Pairing on #rust.\"")
+    .Replace(
+      "\"body_segments\":[]",
+      "\"body_segments\":[{\"type\":\"text\",\"text\":\"Pairing on #rust.\"}]"
+    )
+    .Replace(
+      "\"status\":\"approved\"",
+      "\"status\":\"approved\",\"guild_mentions\":{\"rust\":{\"handle\":\"rust\",\"name\":\"Rustaceans\",\"emoji\":\"🦀\",\"icon_url\":\"https://dev-null.sh/guild-icons/rust.png\"}}"
+    )
+
+/// One log page whose commit carries a guild mention with a custom icon URL.
+let guildMentionIconLogJson =
+  sprintf
+    "{\"data\":[%s],\"links\":{},\"meta\":{\"per_page\":20,\"next_cursor\":null,\"prev_cursor\":null},\"log\":\"latest\",\"is_ranked\":false,\"new_commits_count\":null,\"suggestions\":[]}"
+    guildMentionIconCommitJson
+
+/// The api of the guild mention icon test: serves valid PNG bytes for the icon URL.
+let guildMentionIconApi() =
+  FakeApi(
+    (fun request ->
+      if request.Target = "/api/v1/me/guilds" then
+        ok joinedGuildsJson
+      elif request.Target.StartsWith "/api/v1/log/" then
+        ok guildMentionIconLogJson
+      else
+        (match accountAnswer request with
+         | ValueSome answer -> answer
+         | ValueNone -> ok "{}")),
+    fun _ -> Ok imageBytes
+  )

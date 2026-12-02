@@ -1259,6 +1259,7 @@ module Parts =
                     OnOpenExternal =
                       ValueSome(fun url ->
                         props.Env.Browser.Open(url) |> ignore)
+                    Guilds = commit.GuildMentions
                   },
                   commit.Body,
                   commit.BodySegments

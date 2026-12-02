@@ -40,12 +40,7 @@ open DevNull.Client.UiClock
 open DevNull.Client.UserSettingsStore
 open Microsoft.Extensions.Logging
 
-[<Struct>]
-type JoinedGuildHooks = {
-  ReadFrom: string -> DateTimeOffset option
-  ClearMissed: string -> unit
-  Refresh: unit -> unit
-}
+type JoinedGuildHooks = DevNull.Client.GuildBoard.JoinedGuildHooks
 
 type Props<'env
   when 'env :> IProvideClock

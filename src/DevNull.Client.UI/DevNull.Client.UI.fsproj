@@ -172,6 +172,8 @@
     <Compile Include="Components\ReportDialog.fs" />
     <Compile Include="Components\GuildFormDialog.fsi" />
     <Compile Include="Components\GuildFormDialog.fs" />
+    <Compile Include="Components\GuildReportDialog.fsi" />
+    <Compile Include="Components\GuildReportDialog.fs" />
     <Compile Include="Components\GoLiveDialog.fsi" />
     <Compile Include="Components\GoLiveDialog.fs" />
     <Compile Include="Components\LiveNow.fsi" />

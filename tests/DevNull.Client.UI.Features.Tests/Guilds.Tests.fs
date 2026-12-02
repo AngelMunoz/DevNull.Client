@@ -23,6 +23,7 @@ open DevNull.Client
 
 module ComposerPage = DevNull.Client.Components.Composer
 module DirectoryPage = DevNull.Client.Components.GuildDirectory
+module ReportDialogPage = DevNull.Client.Components.GuildReportDialog
 
 open DevNull.Client.Core.Api
 open DevNull.Client.Core.ApiTypes
@@ -1186,5 +1187,430 @@ let tests =
         Expect.isFalse rows "a refused board rendered rows"
 
         handle.Dispose()
+      })
+
+    testCase
+      "GuildBoard joined-guild helpers read watermarks, clear missed counts, and sum totals"
+      (fun () ->
+        let rustRead = DateTimeOffset(2026, 4, 1, 12, 0, 0, TimeSpan.Zero)
+
+        let opsRead = DateTimeOffset(2026, 4, 2, 15, 30, 0, TimeSpan.Zero)
+
+        let rustJoined: JoinedGuild = {
+          Handle = "rust"
+          Name = "Rust Guild"
+          Emoji = "🦀"
+          IconUrl = None
+          MissedCommits = 4
+          ReadFrom = rustRead
+          HtmlUrl = "https://dev-null.sh/guilds/rust"
+        }
+
+        let opsJoined: JoinedGuild = {
+          Handle = "ops"
+          Name = "Ops Room"
+          Emoji = "🚨"
+          IconUrl = None
+          MissedCommits = 2
+          ReadFrom = opsRead
+          HtmlUrl = "https://dev-null.sh/guilds/ops"
+        }
+
+        let guilds = [ rustJoined; opsJoined ]
+
+        Expect.equal
+          (GuildBoard.readFrom(guilds, "rust"))
+          (Some rustRead)
+          "exact handle match should return ReadFrom"
+
+        Expect.equal
+          (GuildBoard.readFrom(guilds, "OPS"))
+          (Some opsRead)
+          "case-insensitive handle match should return ReadFrom"
+
+        Expect.equal
+          (GuildBoard.readFrom(guilds, "unknown"))
+          None
+          "unknown handle should return None"
+
+        Expect.equal
+          (GuildBoard.readFrom([], "rust"))
+          None
+          "empty list should return None"
+
+        Expect.equal
+          (GuildBoard.totalMissed guilds)
+          6
+          "totalMissed should sum MissedCommits across joined guilds"
+
+        Expect.equal
+          (GuildBoard.totalMissed [])
+          0
+          "totalMissed on empty list should be 0"
+
+        Expect.equal
+          (GuildBoard.totalMissed [
+            { rustJoined with MissedCommits = -3 }
+            opsJoined
+          ])
+          2
+          "totalMissed should ignore negative counts"
+
+        let cleared = GuildBoard.clearMissed(guilds, "OPS")
+
+        Expect.equal
+          (cleared |> List.map(fun g -> g.Handle, g.MissedCommits))
+          [ "rust", 4; "ops", 0 ]
+          "clearMissed should zero only the matched guild case-insensitively"
+
+        Expect.equal
+          (GuildBoard.totalMissed cleared)
+          4
+          "totalMissed should reflect cleared count"
+
+        let alreadyZero = GuildBoard.clearMissed(cleared, "ops")
+
+        Expect.isTrue
+          (obj.ReferenceEquals(cleared, alreadyZero))
+          "clearMissed on an already-zero guild should keep the list unchanged"
+
+        let missing = GuildBoard.clearMissed(cleared, "unknown")
+
+        Expect.isTrue
+          (obj.ReferenceEquals(cleared, missing))
+          "clearMissed on an unknown handle should keep the list unchanged")
+
+    testCaseAsync
+      "guild report dialog refuses empty or whitespace input without hitting HTTP"
+      (async {
+        let api =
+          FakeApi(fun _ -> {
+            Status = 204
+            Headers = []
+            Body = ""
+          })
+
+        let env = TestEnv(signedInStore(), api :> IHttp)
+        let closed = ResizeArray<unit>()
+
+        let! dialog =
+          probeUiAsync(fun () ->
+            ReportDialogPage.Page {
+              Env = env
+              Session = signedInSession()
+              Handle = "rust"
+              Close = fun () -> closed.Add()
+            }
+            :> Control)
+
+        let! window = mountAsync dialog
+
+        let! opened =
+          waitForAsync(
+            8000,
+            (fun () -> window),
+            fun root ->
+              hasText(root, "Report #rust") && hasText(root, "0 / 500")
+          )
+
+        Expect.isTrue opened "the report dialog never rendered"
+
+        do!
+          onUiAsync(fun () ->
+            controlByName(window, "GuildReportSubmit")
+            |> Option.iter(function
+              | :? Button as button -> click button
+              | _ -> ()))
+
+        let! emptyRefused =
+          waitForAsync(
+            5000,
+            (fun () ->
+              controlByName(window, "GuildReportError")
+              |> Option.map(fun block ->
+                effectiveVisible block
+                && hasText(block, "Report details cannot be empty."))
+              |> Option.defaultValue false),
+            id
+          )
+
+        Expect.isTrue emptyRefused "empty submit did not show inline error"
+
+        do!
+          onUiAsync(fun () ->
+            controlByName(window, "GuildReportDetails")
+            |> Option.iter(function
+              | :? TextBox as box -> box.Text <- "   \n\t  "
+              | _ -> ()))
+
+        do!
+          onUiAsync(fun () ->
+            controlByName(window, "GuildReportSubmit")
+            |> Option.iter(function
+              | :? Button as button -> click button
+              | _ -> ()))
+
+        let! whitespaceRefused =
+          waitForAsync(
+            5000,
+            (fun () ->
+              controlByName(window, "GuildReportError")
+              |> Option.map(fun block ->
+                effectiveVisible block
+                && hasText(block, "Report details cannot be empty."))
+              |> Option.defaultValue false),
+            id
+          )
+
+        Expect.isTrue
+          whitespaceRefused
+          "whitespace submit did not show inline error"
+
+        do! settleAsync()
+
+        let reportCalls =
+          api.Requests
+          |> List.filter(fun req -> req.Target.Contains("/reports"))
+
+        Expect.isEmpty
+          reportCalls
+          "empty or whitespace submit must not hit HTTP"
+
+        do!
+          onUiAsync(fun () ->
+            controlByName(window, "GuildReportDetails")
+            |> Option.iter(function
+              | :? TextBox as box -> box.Text <- "  Spam links  "
+              | _ -> ()))
+
+        let! counterUpdated =
+          waitForAsync(
+            5000,
+            (fun () ->
+              controlByName(window, "GuildReportCounter")
+              |> Option.map(fun block -> hasText(block, "10 / 500"))
+              |> Option.defaultValue false),
+            id
+          )
+
+        Expect.isTrue
+          counterUpdated
+          "live counter did not reflect trimmed code point count"
+
+        do!
+          onUiAsync(fun () ->
+            controlByName(window, "GuildReportClose")
+            |> Option.iter(function
+              | :? Button as button -> click button
+              | _ -> ()))
+
+        let! closeCalled =
+          waitForAsync(5000, (fun () -> closed.Count), fun count -> count = 1)
+
+        Expect.isTrue closeCalled "header close button did not invoke Close"
+
+        do! onUiAsync(fun () -> window.Close())
+      })
+
+    testCaseAsync
+      "guild report dialog posts trimmed details and shows confirmation"
+      (async {
+        let api =
+          FakeApi(fun request ->
+            if
+              request.Method = "POST"
+              && request.Target = "/api/v1/guilds/rust/reports"
+            then
+              {
+                Status = 204
+                Headers = []
+                Body = ""
+              }
+            else
+              ok "{}")
+
+        let env = TestEnv(signedInStore(), api :> IHttp)
+        let closed = ResizeArray<unit>()
+
+        let! dialog =
+          probeUiAsync(fun () ->
+            ReportDialogPage.Page {
+              Env = env
+              Session = signedInSession()
+              Handle = "rust"
+              Close = fun () -> closed.Add()
+            }
+            :> Control)
+
+        let! window = mountAsync dialog
+
+        let! ready =
+          waitForAsync(
+            8000,
+            (fun () -> controlByName(window, "GuildReportDetails")),
+            Option.isSome
+          )
+
+        Expect.isTrue ready "report details box never appeared"
+
+        do!
+          onUiAsync(fun () ->
+            controlByName(window, "GuildReportDetails")
+            |> Option.iter(function
+              | :? TextBox as box -> box.Text <- "  Spam posts every day.  "
+              | _ -> ()))
+
+        do!
+          onUiAsync(fun () ->
+            controlByName(window, "GuildReportSubmit")
+            |> Option.iter(function
+              | :? Button as button -> click button
+              | _ -> ()))
+
+        let! requestSeen =
+          waitForAsync(
+            5000,
+            (fun () -> api.Requests),
+            fun requests ->
+              requests
+              |> List.exists(fun req ->
+                req.Method = "POST"
+                && req.Target = "/api/v1/guilds/rust/reports"
+                && (match req.Body with
+                    | Text body ->
+                      body = """{"details":"Spam posts every day."}"""
+                    | _ -> false))
+          )
+
+        Expect.isTrue
+          requestSeen
+          "valid submit did not POST trimmed details to /api/v1/guilds/rust/reports"
+
+        let! confirmed =
+          waitForAsync(
+            5000,
+            (fun () ->
+              controlByName(window, "GuildReportConfirmation")
+              |> Option.map(fun block ->
+                effectiveVisible block
+                && hasText(
+                  block,
+                  "Report submitted. Moderators will review this guild."
+                ))
+              |> Option.defaultValue false),
+            id
+          )
+
+        Expect.isTrue confirmed "confirmation view never appeared"
+
+        let! submitHidden =
+          probeUiAsync(fun () ->
+            controlByName(window, "GuildReportSubmit")
+            |> Option.map(fun button -> not(effectiveVisible button))
+            |> Option.defaultValue true)
+
+        Expect.isTrue submitHidden "form stayed visible after confirmation"
+
+        do!
+          onUiAsync(fun () ->
+            controlByName(window, "GuildReportDone")
+            |> Option.iter(function
+              | :? Button as button -> click button
+              | _ -> ()))
+
+        let! closeCalled =
+          waitForAsync(5000, (fun () -> closed.Count), fun count -> count = 1)
+
+        Expect.isTrue closeCalled "confirmation Close did not invoke Close"
+
+        do! onUiAsync(fun () -> window.Close())
+      })
+
+    testCaseAsync
+      "guild report dialog surfaces server errors inline"
+      (async {
+        let api =
+          FakeApi(fun request ->
+            if
+              request.Method = "POST"
+              && request.Target = "/api/v1/guilds/rust/reports"
+            then
+              refused(429, "Too many reports.")
+            else
+              ok "{}")
+
+        let env = TestEnv(signedInStore(), api :> IHttp)
+
+        let! dialog =
+          probeUiAsync(fun () ->
+            ReportDialogPage.Page {
+              Env = env
+              Session = signedInSession()
+              Handle = "rust"
+              Close = ignore
+            }
+            :> Control)
+
+        let! window = mountAsync dialog
+
+        let! ready =
+          waitForAsync(
+            8000,
+            (fun () -> controlByName(window, "GuildReportDetails")),
+            Option.isSome
+          )
+
+        Expect.isTrue ready "report details box never appeared"
+
+        do!
+          onUiAsync(fun () ->
+            controlByName(window, "GuildReportDetails")
+            |> Option.iter(function
+              | :? TextBox as box -> box.Text <- "Repeated off-topic spam."
+              | _ -> ()))
+
+        do!
+          onUiAsync(fun () ->
+            controlByName(window, "GuildReportSubmit")
+            |> Option.iter(function
+              | :? Button as button -> click button
+              | _ -> ()))
+
+        let! errorShown =
+          waitForAsync(
+            5000,
+            (fun () ->
+              controlByName(window, "GuildReportError")
+              |> Option.map(fun block ->
+                effectiveVisible block
+                && hasText(
+                  block,
+                  "dev-null.sh refused the request (HTTP 429): Too many reports."
+                ))
+              |> Option.defaultValue false),
+            id
+          )
+
+        Expect.isTrue errorShown "server error did not display inline"
+
+        let! stillEditable =
+          probeUiAsync(fun () ->
+            let boxEnabled =
+              controlByName(window, "GuildReportDetails")
+              |> Option.map _.IsEnabled
+              |> Option.defaultValue false
+
+            let confirmHidden =
+              controlByName(window, "GuildReportConfirmation")
+              |> Option.map(fun block -> not(effectiveVisible block))
+              |> Option.defaultValue true
+
+            boxEnabled && confirmHidden)
+
+        Expect.isTrue
+          stillEditable
+          "form did not remain open and enabled after server error"
+
+        do! onUiAsync(fun () -> window.Close())
       })
   ]

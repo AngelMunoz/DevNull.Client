@@ -1243,249 +1243,258 @@ let tests =
         do! closeEditor(window, mounted)
       })
 
-    testCaseAsync
-      "EditorRoot create and pending guild modals, Palette commands, and Claim modal"
-      (async {
-        let pendingMode = ref false
+    testSequenced(
+      testCaseAsync
+        "EditorRoot create and pending guild modals, Palette commands, and Claim modal"
+        (async {
+          let pendingMode = ref false
 
-        let api =
-          FakeApi(fun request ->
-            if
-              request.Method = "POST" && request.Target = "/api/v1/guilds"
-            then
-              if pendingMode.Value then
-                {
-                  Status = 202
-                  Headers = []
-                  Body = pendingGuildJson
-                }
+          let api =
+            FakeApi(fun request ->
+              if
+                request.Method = "POST" && request.Target = "/api/v1/guilds"
+              then
+                if pendingMode.Value then
+                  {
+                    Status = 202
+                    Headers = []
+                    Body = pendingGuildJson
+                  }
+                else
+                  {
+                    Status = 201
+                    Headers = []
+                    Body = createdGuildJson
+                  }
+              elif
+                request.Method = "GET" && request.Target = "/api/v1/me/guilds"
+              then
+                ok joinedGuildsJson
+              elif
+                request.Method = "GET"
+                && request.Target.StartsWith "/api/v1/guilds/rust"
+              then
+                ok pausedBoardJson
+              elif
+                request.Method = "GET"
+                && request.Target.StartsWith "/api/v1/guilds/zig"
+              then
+                ok rustGuildBoardJson
+              elif
+                request.Method = "GET"
+                && request.Target.StartsWith "/api/v1/guilds"
+              then
+                ok(guildsPageOf([ opsGuild ], 1, 1))
+              elif
+                request.Method = "PUT"
+                && request.Target.StartsWith "/api/v1/guilds/"
+              then
+                ok "{}"
+              elif request.Target.StartsWith "/api/v1/log/" then
+                ok logPageJson
               else
-                {
-                  Status = 201
-                  Headers = []
-                  Body = createdGuildJson
-                }
-            elif
-              request.Method = "GET" && request.Target = "/api/v1/me/guilds"
-            then
-              ok joinedGuildsJson
-            elif
-              request.Method = "GET"
-              && request.Target.StartsWith "/api/v1/guilds/rust"
-            then
-              ok pausedBoardJson
-            elif
-              request.Method = "GET"
-              && request.Target.StartsWith "/api/v1/guilds/zig"
-            then
-              ok rustGuildBoardJson
-            elif
-              request.Method = "GET"
-              && request.Target.StartsWith "/api/v1/guilds"
-            then
-              ok(guildsPageOf([ opsGuild ], 1, 1))
-            elif
-              request.Method = "PUT"
-              && request.Target.StartsWith "/api/v1/guilds/"
-            then
-              ok "{}"
-            elif request.Target.StartsWith "/api/v1/log/" then
-              ok logPageJson
-            else
-              (match accountAnswer request with
-               | ValueSome answer -> answer
-               | ValueNone -> ok "{}"))
+                (match accountAnswer request with
+                 | ValueSome answer -> answer
+                 | ValueNone -> ok "{}"))
 
-        let! window, mounted = mountEditor api
+          let! window, mounted = mountEditor api
 
-        let! explorerReady =
-          waitForAsync(
-            8000,
-            (fun () -> window),
-            fun root -> visibleNamed(root, "ExplorerNewGuild")
-          )
+          let! explorerReady =
+            waitForAsync(
+              8000,
+              (fun () -> window),
+              fun root -> visibleNamed(root, "ExplorerNewGuild")
+            )
 
-        Expect.isTrue explorerReady "Explorer + new button never appeared"
+          Expect.isTrue explorerReady "Explorer + new button never appeared"
 
-        // 1. Explorer + new opens GuildFormDialog, Escape closes it.
-        do! clickNamed(window, "ExplorerNewGuild")
+          // 1. Explorer + new opens GuildFormDialog, Escape closes it.
+          do! clickNamed(window, "ExplorerNewGuild")
 
-        let! formOpened =
-          waitForAsync(
-            5000,
-            (fun () -> window),
-            fun root ->
-              visibleNamed(root, "GuildFormDialogCard") && mounted.OverlayOpen()
-          )
+          let! formOpened =
+            waitForAsync(
+              5000,
+              (fun () -> window),
+              fun root ->
+                visibleNamed(root, "GuildFormDialogCard")
+                && mounted.OverlayOpen()
+            )
 
-        Expect.isTrue formOpened "Explorer + new never opened GuildFormDialog"
+          Expect.isTrue formOpened "Explorer + new never opened GuildFormDialog"
 
-        do! onUiAsync(fun () -> mounted.Send EditorRoot.Escape)
+          do! onUiAsync(fun () -> mounted.Send EditorRoot.Escape)
 
-        let! formClosed =
-          waitForAsync(
-            5000,
-            (fun () -> window),
-            fun root ->
-              not(visibleNamed(root, "GuildFormDialogCard"))
-              && not(mounted.OverlayOpen())
-          )
+          let! formClosed =
+            waitForAsync(
+              5000,
+              (fun () -> window),
+              fun root ->
+                not(visibleNamed(root, "GuildFormDialogCard"))
+                && not(mounted.OverlayOpen())
+            )
 
-        Expect.isTrue formClosed "Escape did not close GuildFormDialog"
+          Expect.isTrue formClosed "Escape did not close GuildFormDialog"
 
-        // 2. Palette command "open buffer: GUILDS" opens GuildsTab with + NEW GUILD.
-        do! onUiAsync(fun () -> mounted.Send EditorRoot.OpenPalette)
+          // 2. Palette command "open buffer: GUILDS" opens GuildsTab with + NEW GUILD.
+          do! onUiAsync(fun () -> mounted.Send EditorRoot.OpenPalette)
 
-        let! paletteReady =
-          waitForAsync(
-            5000,
-            (fun () -> window),
-            fun root -> hasText(root, "open buffer: GUILDS")
-          )
+          let! paletteReady =
+            waitForAsync(
+              5000,
+              (fun () -> window),
+              fun root -> hasText(root, "open buffer: GUILDS")
+            )
 
-        Expect.isTrue paletteReady "Palette did not render open buffer: GUILDS"
+          Expect.isTrue
+            paletteReady
+            "Palette did not render open buffer: GUILDS"
 
-        do!
-          onUiAsync(fun () ->
-            buttonWithText(window, "open buffer: GUILDS") |> Option.iter click)
+          do!
+            onUiAsync(fun () ->
+              buttonWithText(window, "open buffer: GUILDS")
+              |> Option.iter click)
 
-        let! directoryOpened =
-          waitForAsync(
-            8000,
-            (fun () -> window),
-            fun root ->
-              visibleNamed(root, "EditorGuildsTab")
-              && visibleNamed(root, "GuildsTabNewGuild")
-          )
+          let! directoryOpened =
+            waitForAsync(
+              8000,
+              (fun () -> window),
+              fun root ->
+                visibleNamed(root, "EditorGuildsTab")
+                && visibleNamed(root, "GuildsTabNewGuild")
+            )
 
-        Expect.isTrue
-          directoryOpened
-          "Palette command did not open GUILDS buffer"
+          Expect.isTrue
+            directoryOpened
+            "Palette command did not open GUILDS buffer"
 
-        // 3. + NEW GUILD creates a guild (201) -> opens guild:zig tab and refreshes joined guilds.
-        let joinedBefore =
-          api.Requests
-          |> List.filter(fun r ->
-            r.Method = "GET" && r.Target = "/api/v1/me/guilds")
-          |> List.length
+          // 3. + NEW GUILD creates a guild (201) -> opens guild:zig tab and refreshes joined guilds.
+          let joinedBefore =
+            api.Requests
+            |> List.filter(fun r ->
+              r.Method = "GET" && r.Target = "/api/v1/me/guilds")
+            |> List.length
 
-        do! clickNamed(window, "GuildsTabNewGuild")
+          do! clickNamed(window, "GuildsTabNewGuild")
 
-        let! createReady =
-          waitForAsync(
-            5000,
-            (fun () -> window),
-            fun root -> visibleNamed(root, "GuildFormName")
-          )
+          let! createReady =
+            waitForAsync(
+              5000,
+              (fun () -> window),
+              fun root -> visibleNamed(root, "GuildFormName")
+            )
 
-        Expect.isTrue createReady "+ NEW GUILD did not open GuildFormDialog"
+          Expect.isTrue createReady "+ NEW GUILD did not open GuildFormDialog"
 
-        do! typeInto(window, "GuildFormName", "Zig")
-        do! typeInto(window, "GuildFormDescription", "Systems language.")
-        do! pickFirstEmojiFrom(window, "GuildFormEmoji")
-        do! clickNamed(window, "GuildFormSubmit")
+          do! typeInto(window, "GuildFormName", "Zig")
+          do! typeInto(window, "GuildFormDescription", "Systems language.")
+          do! pickFirstEmojiFrom(window, "GuildFormEmoji")
+          do! clickNamed(window, "GuildFormSubmit")
 
-        let! zigTabOpened =
-          waitForAsync(
-            8000,
-            (fun () -> window),
-            fun root ->
-              visibleNamed(root, "EditorGuildTab-zig")
-              && not(visibleNamed(root, "GuildFormDialogCard"))
-          )
+          let! zigTabOpened =
+            waitForAsync(
+              8000,
+              (fun () -> window),
+              fun root ->
+                visibleNamed(root, "EditorGuildTab-zig")
+                && not(visibleNamed(root, "GuildFormDialogCard"))
+            )
 
-        Expect.isTrue zigTabOpened "Create save did not open guild:zig tab"
+          Expect.isTrue zigTabOpened "Create save did not open guild:zig tab"
 
-        let! joinedRefreshed =
-          waitForAsync(
-            5000,
-            (fun () -> api.Requests),
-            fun requests ->
-              let count =
-                requests
-                |> List.filter(fun r ->
-                  r.Method = "GET" && r.Target = "/api/v1/me/guilds")
-                |> List.length
+          let! joinedRefreshed =
+            waitForAsync(
+              5000,
+              (fun () -> api.Requests),
+              fun requests ->
+                let count =
+                  requests
+                  |> List.filter(fun r ->
+                    r.Method = "GET" && r.Target = "/api/v1/me/guilds")
+                  |> List.length
 
-              count > joinedBefore
-          )
+                count > joinedBefore
+            )
 
-        Expect.isTrue
-          joinedRefreshed
-          "Create save did not refresh joined guilds"
+          Expect.isTrue
+            joinedRefreshed
+            "Create save did not refresh joined guilds"
 
-        // 4. Palette command "new guild" with 202 pending review shows EditorGuildNotice.
-        pendingMode.Value <- true
-        do! onUiAsync(fun () -> mounted.Send EditorRoot.OpenPalette)
+          // 4. Palette command "new guild" with 202 pending review shows EditorGuildNotice.
+          pendingMode.Value <- true
+          do! onUiAsync(fun () -> mounted.Send EditorRoot.OpenPalette)
 
-        let! newGuildCmd =
-          waitForAsync(
-            5000,
-            (fun () -> window),
-            fun root -> hasText(root, "new guild")
-          )
+          let! newGuildCmd =
+            waitForAsync(
+              5000,
+              (fun () -> window),
+              fun root -> hasText(root, "new guild")
+            )
 
-        Expect.isTrue newGuildCmd "Palette did not render new guild command"
+          Expect.isTrue newGuildCmd "Palette did not render new guild command"
 
-        do!
-          onUiAsync(fun () ->
-            buttonWithText(window, "new guild") |> Option.iter click)
+          do!
+            onUiAsync(fun () ->
+              buttonWithText(window, "new guild") |> Option.iter click)
 
-        let! formReopened =
-          waitForAsync(
-            5000,
-            (fun () -> window),
-            fun root -> visibleNamed(root, "GuildFormName")
-          )
+          let! formReopened =
+            waitForAsync(
+              5000,
+              (fun () -> window),
+              fun root -> visibleNamed(root, "GuildFormName")
+            )
 
-        Expect.isTrue
-          formReopened
-          "Palette new guild did not open GuildFormDialog"
+          Expect.isTrue
+            formReopened
+            "Palette new guild did not open GuildFormDialog"
 
-        do! typeInto(window, "GuildFormName", "Pending")
-        do! typeInto(window, "GuildFormDescription", "Pending description.")
-        do! pickFirstEmojiFrom(window, "GuildFormEmoji")
-        do! clickNamed(window, "GuildFormSubmit")
+          do! typeInto(window, "GuildFormName", "Pending")
+          do! typeInto(window, "GuildFormDescription", "Pending description.")
+          do! pickFirstEmojiFrom(window, "GuildFormEmoji")
+          do! clickNamed(window, "GuildFormSubmit")
 
-        let! noticeShown =
-          waitForAsync(
-            8000,
-            (fun () -> window),
-            fun root ->
-              visibleNamed(root, "EditorGuildNotice")
-              && hasText(
-                root,
-                "Your guild request is waiting for moderator review."
-              )
-          )
+          let! noticeShown =
+            waitForAsync(
+              8000,
+              (fun () -> window),
+              fun root ->
+                visibleNamed(root, "EditorGuildNotice")
+                && hasText(
+                  root,
+                  "Your guild request is waiting for moderator review."
+                )
+            )
 
-        Expect.isTrue noticeShown "Pending guild review notice never appeared"
+          Expect.isTrue noticeShown "Pending guild review notice never appeared"
 
-        // 5. Paused guild offers CLAIM and opens GuildFormDialog.
-        do! clickNamed(window, "ExplorerGuild-rust")
+          // 5. Paused guild offers CLAIM and opens GuildFormDialog.
+          do! clickNamed(window, "ExplorerGuild-rust")
 
-        let! claimVisible =
-          waitForAsync(
-            8000,
-            (fun () -> window),
-            fun root -> visibleNamed(root, "GuildTabClaim")
-          )
+          let! claimVisible =
+            waitForAsync(
+              8000,
+              (fun () -> window),
+              fun root -> visibleNamed(root, "GuildTabClaim")
+            )
 
-        Expect.isTrue claimVisible "CLAIM button never appeared on paused guild"
+          Expect.isTrue
+            claimVisible
+            "CLAIM button never appeared on paused guild"
 
-        do! clickNamed(window, "GuildTabClaim")
+          do! clickNamed(window, "GuildTabClaim")
 
-        let! claimModalOpened =
-          waitForAsync(
-            5000,
-            (fun () -> window),
-            fun root ->
-              visibleNamed(root, "GuildFormDialogCard") && mounted.OverlayOpen()
-          )
+          let! claimModalOpened =
+            waitForAsync(
+              5000,
+              (fun () -> window),
+              fun root ->
+                visibleNamed(root, "GuildFormDialogCard")
+                && mounted.OverlayOpen()
+            )
 
-        Expect.isTrue claimModalOpened "CLAIM never opened GuildFormDialog"
+          Expect.isTrue claimModalOpened "CLAIM never opened GuildFormDialog"
 
-        do! onUiAsync(fun () -> mounted.Send EditorRoot.Escape)
-        do! closeEditor(window, mounted)
-      })
+          do! onUiAsync(fun () -> mounted.Send EditorRoot.Escape)
+          do! closeEditor(window, mounted)
+        })
+    )
   ]

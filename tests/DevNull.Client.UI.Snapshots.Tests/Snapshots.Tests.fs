@@ -4108,57 +4108,59 @@ let captureTests =
       do! onUiAsync(fun () -> window.Close())
     }
 
-    testAsync "g4-website-guild-create-form" {
-      let api = guildMembershipApi()
-      let! window = startShell(signedInStore(), api :> IHttp)
+    testSequenced(
+      testAsync "g4-website-guild-create-form" {
+        let api = guildMembershipApi()
+        let! window = startShell(signedInStore(), api :> IHttp)
 
-      do!
-        onUiAsync(fun () ->
-          window.Width <- 1440.0
-          window.Height <- 900.0)
+        do!
+          onUiAsync(fun () ->
+            window.Width <- 1440.0
+            window.Height <- 900.0)
 
-      do! clickWhenShown(window, "Guilds")
+        do! clickWhenShown(window, "Guilds")
 
-      let! createShown =
-        waitForAsync(
-          8000,
-          (fun () -> controlByName(window, "GuildCreate")),
-          Option.isSome
-        )
+        let! createShown =
+          waitForAsync(
+            8000,
+            (fun () -> controlByName(window, "GuildCreate")),
+            Option.isSome
+          )
 
-      Expect.isTrue createShown "the create button never rendered"
+        Expect.isTrue createShown "the create button never rendered"
 
-      do! clickNamed(window, "GuildCreate")
+        do! clickNamed(window, "GuildCreate")
 
-      let! dialogShown = seesVisible(window, "Create a guild")
-      Expect.isTrue dialogShown "the create form never opened"
+        let! dialogShown = seesVisible(window, "Create a guild")
+        Expect.isTrue dialogShown "the create form never opened"
 
-      do! typeInto(window, "GuildFormName", "C# / .NET")
+        do! typeInto(window, "GuildFormName", "C# / .NET")
 
-      let! preview = seesVisible(window, "#cnet")
-      Expect.isTrue preview "the live hashtag preview never rendered"
+        let! preview = seesVisible(window, "#cnet")
+        Expect.isTrue preview "the live hashtag preview never rendered"
 
-      do! typeInto(window, "GuildFormDescription", "Systems programming.")
-      do! pickFirstEmojiFrom(window, "GuildFormEmoji")
+        do! typeInto(window, "GuildFormDescription", "Systems programming.")
+        do! pickFirstEmojiFrom(window, "GuildFormEmoji")
 
-      // A name whose hashtag starts with a digit: the send is armed,
-      // and the form's own rule answers before any request goes out.
-      do! typeInto(window, "GuildFormName", "2fast")
-      do! clickNamed(window, "GuildFormSubmit")
+        // A name whose hashtag starts with a digit: the send is armed,
+        // and the form's own rule answers before any request goes out.
+        do! typeInto(window, "GuildFormName", "2fast")
+        do! clickNamed(window, "GuildFormSubmit")
 
-      let! refused =
-        seesVisible(window, "Use a name whose hashtag starts with a letter.")
+        let! refused =
+          seesVisible(window, "Use a name whose hashtag starts with a letter.")
 
-      Expect.isTrue refused "the inline refusal never rendered"
+        Expect.isTrue refused "the inline refusal never rendered"
 
-      do! settleAsync()
+        do! settleAsync()
 
-      let! path = captureAsync("G4/g4-website-guild-create-form", window)
-      let bytes = IO.File.ReadAllBytes(path)
-      Expect.isTrue (bytes.Length > 1000) "the frame saved real pixels"
+        let! path = captureAsync("G4/g4-website-guild-create-form", window)
+        let bytes = IO.File.ReadAllBytes(path)
+        Expect.isTrue (bytes.Length > 1000) "the frame saved real pixels"
 
-      do! onUiAsync(fun () -> window.Close())
-    }
+        do! onUiAsync(fun () -> window.Close())
+      }
+    )
 
     testAsync "g4-website-guild-edit-form" {
       let api = guildMembershipApi()

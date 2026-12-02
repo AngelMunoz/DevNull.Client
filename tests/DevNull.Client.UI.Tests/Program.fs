@@ -61,7 +61,8 @@ let main argv =
       PostAsTests.tests
       GuildJoinedTests.tests
       GuildMembershipTests.tests
-      GuildFormTests.tests
+      // EmojiPicker closes on LostFocus, which reads process-global focus.
+      testSequenced GuildFormTests.tests
       GuildMentionsTests.tests
       // Focus and key routing are process-global too; the suite runs
       // alone like the memory budgets.

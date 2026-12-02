@@ -387,18 +387,21 @@ let pickFirstEmojiFrom(window: Window, trigger: string) : Async<unit> = async {
 
   Expect.isTrue panelShown "the emoji panel never opened"
 
-  do!
-    onUiAsync(fun () ->
-      controlByName(window, "EmojiSearch")
-      |> Option.iter(function
-        | :? TextBox as box ->
-          box.RaiseEvent(
-            KeyEventArgs(
-              RoutedEvent = InputElement.KeyDownEvent,
-              Key = Key.Enter
-            )
+  let! picked =
+    probeUiAsync(fun () ->
+      match controlByName(window, "EmojiSearch") with
+      | Some(:? TextBox as box) ->
+        box.RaiseEvent(
+          KeyEventArgs(
+            RoutedEvent = InputElement.KeyDownEvent,
+            Key = Key.Enter
           )
-        | _ -> ()))
+        )
+
+        true
+      | _ -> false)
+
+  Expect.isTrue picked "the emoji search field vanished before picking"
 
   let! closed =
     waitForAsync(

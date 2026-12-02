@@ -4,6 +4,17 @@ open System
 open DevNull.Client.Core.ApiTypes
 open DevNull.Client.Errors
 
+/// How a guild board reads the sidebar's read watermark on entry,
+/// clears the guild's missed-commits count locally once marked read,
+/// and refreshes the sidebar's joined-guilds list after join, leave,
+/// mute, or unmute.
+[<Struct>]
+type JoinedGuildHooks = {
+  ReadFrom: string -> DateTimeOffset option
+  ClearMissed: string -> unit
+  Refresh: unit -> unit
+}
+
 /// The board as one surface holds it: the guild row the latest read
 /// answered, the commits loaded so far — newest first, the pinned
 /// commit keeping its place among them — the pin beside them, the
@@ -108,3 +119,15 @@ module GuildBoard =
 
   /// Updates the board's pinned commit immediately.
   val withPinned: state: BoardState * pinned: CommitNode option -> BoardState
+
+  /// Returns the read watermark for a joined guild matched case-insensitively
+  /// by handle, or `None` when the guild is not in the list.
+  val readFrom:
+    guilds: JoinedGuild list * handle: string -> DateTimeOffset option
+
+  /// Zeroes `MissedCommits` for the joined guild matched case-insensitively
+  /// by handle, leaving other guilds unchanged.
+  val clearMissed: guilds: JoinedGuild list * handle: string -> JoinedGuild list
+
+  /// Sums the non-negative missed commit counts across all joined guilds.
+  val totalMissed: guilds: JoinedGuild list -> int

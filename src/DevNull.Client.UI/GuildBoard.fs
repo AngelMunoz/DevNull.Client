@@ -5,6 +5,13 @@ open DevNull.Client.Core
 open DevNull.Client.Core.ApiTypes
 open DevNull.Client.Errors
 
+[<Struct>]
+type JoinedGuildHooks = {
+  ReadFrom: string -> DateTimeOffset option
+  ClearMissed: string -> unit
+  Refresh: unit -> unit
+}
+
 type BoardState = {
   Guild: Guild option
   Commits: CommitNode list
@@ -178,3 +185,31 @@ module GuildBoard =
     state with
         Pinned = pinned
   }
+
+  let inline sameHandle(left: string, right: string) : bool =
+    String.Equals(left, right, StringComparison.OrdinalIgnoreCase)
+
+  let readFrom
+    (guilds: JoinedGuild list, handle: string)
+    : DateTimeOffset option =
+    guilds
+    |> List.tryFind(fun guild -> sameHandle(guild.Handle, handle))
+    |> Option.map _.ReadFrom
+
+  let clearMissed(guilds: JoinedGuild list, handle: string) : JoinedGuild list =
+    if
+      guilds
+      |> List.exists(fun guild ->
+        sameHandle(guild.Handle, handle) && guild.MissedCommits <> 0)
+    then
+      guilds
+      |> List.map(fun guild ->
+        if sameHandle(guild.Handle, handle) then
+          { guild with MissedCommits = 0 }
+        else
+          guild)
+    else
+      guilds
+
+  let totalMissed(guilds: JoinedGuild list) : int =
+    guilds |> List.sumBy(fun guild -> max 0 guild.MissedCommits)

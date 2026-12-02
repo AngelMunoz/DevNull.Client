@@ -17,12 +17,7 @@ open DevNull.Client.UserSettingsStore
 /// clears the guild's missed-commits count locally once marked read,
 /// and refreshes the sidebar's joined-guilds list after join, leave,
 /// mute, or unmute.
-[<Struct>]
-type JoinedGuildHooks = {
-  ReadFrom: string -> DateTimeOffset option
-  ClearMissed: string -> unit
-  Refresh: unit -> unit
-}
+type JoinedGuildHooks = DevNull.Client.GuildBoard.JoinedGuildHooks
 
 /// One guild's board, the site's own guild page: the identity header
 /// (icon, name, Join/Leave, Mute/Unmute, Report guild when the viewer

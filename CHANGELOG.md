@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.19.1] - 2026-12-02
+
+### Added
+
+- **Linux:** Native ARM64 builds now ship alongside x64 releases, and both the Flatpak channel and direct-install `.flatpak` bundles support `x86_64` and `aarch64` automatically.
+
+### Fixed
+
+- **Website:** Sidebar navigation buttons, the Commit button, and joined guild rows now keep consistent horizontal padding in both expanded and collapsed modes, collapsed joined-guild icons center cleanly with an unread dot indicator instead of aligning flush-left, and the right-aside profile stats wrap cleanly instead of clipping follower counts.
+- **Editor:** Repository profile headers now display a compact, spaced summary of level, XP, unlocked badge count, and streak instead of an unspaced wall of individual badge cards with raw icon names.
+
 ## [0.19.0] - 2026-12-02
 
 ### Added

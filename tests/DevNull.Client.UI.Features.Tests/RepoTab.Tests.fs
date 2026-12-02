@@ -49,10 +49,22 @@ let usersPage =
   | Error failure ->
     failwith $"the canned users never decoded: {failure.Message}"
 
+let orgJson =
+  sprintf
+    """{"data":{"handle":"acme","name":"Acme","avatar_url":null,"bio":"The org.","location":"Berlin","website":"https://acme.example","github_url":"https://github.com/acme","html_url":"https://dev-null.sh/org/acme","is_followed":false,"can_claim":false,"settings_url":null,"lane":null,"followers_count":7,"admins":[%s]}}"""
+    apiUserJson
+
+let orgDetails =
+  match OrganizationProfile.decode orgJson with
+  | Ok details -> details
+  | Error failure ->
+    failwith $"the canned organization never decoded: {failure.Message}"
+
 let props: RepoTab.Props<FakeEnv> = {
   Env = FakeEnv(unusedHttp)
   Session = session
   Handle = "octocat"
+  Kind = RepoTab.UserRepo
   Zone = {
     Info = System.TimeZoneInfo.Utc
     Label = "UTC"
@@ -64,12 +76,44 @@ let props: RepoTab.Props<FakeEnv> = {
   OnReply = ignore
   OnQuote = ignore
   OnOpenRepo = ignore
+  OnOpenOrg = ignore
   OnOpenGuild = ignore
   OnShared = ignore
 }
 
+let orgPropsOf(http: DevNull.Client.Core.Http.IHttp) : RepoTab.Props<FakeEnv> = {
+  props with
+      Env = FakeEnv(http)
+      Handle = "acme"
+      Kind = RepoTab.OrgRepo
+}
+
 let update(msg: RepoTab.Msg, model: RepoTab.Model) =
   RepoTab.update(props, msg, model)
+
+let runCmd
+  (expectedCount: int, cmd: MVUish.Avalonia.Cmd<RepoTab.Msg>)
+  : RepoTab.Msg list =
+  let received = ResizeArray<RepoTab.Msg>()
+  use doneEvent = new System.Threading.ManualResetEventSlim(false)
+
+  cmd
+    (fun msg ->
+      let count =
+        lock received (fun () ->
+          received.Add msg
+          received.Count)
+
+      if count >= expectedCount then
+        doneEvent.Set())
+    (fun (_, ex) ->
+      doneEvent.Set()
+      failwith ex.Message)
+
+  if expectedCount > 0 then
+    doneEvent.Wait(2000) |> ignore
+
+  lock received (fun () -> List.ofSeq received)
 
 let tests =
   testList "editor repo tab" [
@@ -208,4 +252,275 @@ let tests =
           (EditorState.tabs twice |> List.length)
           2
           "the handle made two tabs")
+
+    testCase
+      "OrgRepo init calls Organizations.get and Organizations.commits, never Users"
+      (fun () ->
+        let api =
+          FakeApi(fun request ->
+            if request.Target = "/api/v1/organizations/acme" then
+              ok orgJson
+            elif
+              request.Target.StartsWith "/api/v1/organizations/acme/commits"
+            then
+              ok logPageJson
+            else
+              failwith
+                $"unexpected request: {request.Method} {request.Target}")
+
+        let orgProps = orgPropsOf api
+        let _, cmd = RepoTab.init orgProps
+        let msgs = runCmd(2, cmd)
+
+        Expect.isTrue
+          (api.Requests
+           |> List.exists(fun req -> req.Target = "/api/v1/organizations/acme"))
+          "Organizations.get never ran"
+
+        Expect.isTrue
+          (api.Requests
+           |> List.exists(fun req ->
+             req.Target.StartsWith "/api/v1/organizations/acme/commits"))
+          "Organizations.commits never ran"
+
+        Expect.isFalse
+          (api.Requests
+           |> List.exists(fun req -> req.Target.StartsWith "/api/v1/users/"))
+          "OrgRepo called a Users endpoint"
+
+        Expect.isTrue
+          (msgs
+           |> List.exists(function
+             | RepoTab.OrgFetched(Ok org) -> org.Handle = "acme"
+             | _ -> false))
+          "OrgFetched did not land"
+
+        Expect.isTrue
+          (msgs
+           |> List.exists(function
+             | RepoTab.CommitsFetched(Ok page) -> page.Items.Length = 1
+             | _ -> false))
+          "CommitsFetched did not land")
+
+    testCase
+      "OrgRepo switches to mentions, fetches once, and paginates with cursor"
+      (fun () ->
+        let api =
+          FakeApi(fun request ->
+            if request.Target = "/api/v1/organizations/acme/mentions" then
+              ok logPageJson
+            elif
+              request.Target =
+                "/api/v1/organizations/acme/mentions?cursor=next"
+            then
+              ok secondLogPageJson
+            else
+              failwith
+                $"unexpected request: {request.Method} {request.Target}")
+
+        let orgProps = orgPropsOf api
+
+        let loaded, _ =
+          RepoTab.update(
+            orgProps,
+            RepoTab.OrgFetched(Ok orgDetails),
+            RepoTab.initial
+          )
+
+        let onMentions, fetchCmd =
+          RepoTab.update(
+            orgProps,
+            RepoTab.OrgFeedSelected RepoTab.Mentions,
+            loaded
+          )
+
+        Expect.equal onMentions.OrgFeed RepoTab.Mentions "feed did not switch"
+        Expect.isTrue onMentions.MentionsLoading "mentions should load"
+
+        let firstMsgs = runCmd(1, fetchCmd)
+
+        Expect.equal
+          (api.Requests |> List.length)
+          1
+          "mentions should fetch once"
+
+        let mentionsLanded =
+          firstMsgs
+          |> List.fold
+            (fun acc msg -> RepoTab.update(orgProps, msg, acc) |> fst)
+            onMentions
+
+        Expect.equal mentionsLanded.Mentions.Length 1 "first mentions page"
+
+        Expect.equal
+          mentionsLanded.MentionsCursor
+          (Some "next")
+          "mentions cursor"
+
+        Expect.isTrue mentionsLanded.MentionsLoaded "mentions marked loaded"
+
+        let backToCommits, _ =
+          RepoTab.update(
+            orgProps,
+            RepoTab.OrgFeedSelected RepoTab.Commits,
+            mentionsLanded
+          )
+
+        let backToMentions, cachedCmd =
+          RepoTab.update(
+            orgProps,
+            RepoTab.OrgFeedSelected RepoTab.Mentions,
+            backToCommits
+          )
+
+        Expect.equal backToMentions.OrgFeed RepoTab.Mentions "re-selected"
+        cachedCmd (fun _ -> ()) (fun (_, ex) -> failwith ex.Message)
+
+        Expect.equal
+          (api.Requests |> List.length)
+          1
+          "re-selecting mentions should not re-fetch"
+
+        let moreStarted, moreCmd =
+          RepoTab.update(orgProps, RepoTab.MoreCommits, backToMentions)
+
+        let moreMsgs = runCmd(1, moreCmd)
+
+        let moreLanded =
+          moreMsgs
+          |> List.fold
+            (fun acc msg -> RepoTab.update(orgProps, msg, acc) |> fst)
+            moreStarted
+
+        Expect.equal moreLanded.Mentions.Length 2 "appended mentions"
+        Expect.equal moreLanded.MentionsCursor None "exhausted mentions cursor"
+
+        Expect.isTrue
+          (api.Requests
+           |> List.exists(fun req ->
+             req.Target = "/api/v1/organizations/acme/mentions?cursor=next"))
+          "mentions cursor request never ran")
+
+    testCase
+      "OrgRepo follow toggles optimistically via Organizations.follow and rolls back on failure"
+      (fun () ->
+        let api =
+          FakeApi(fun request ->
+            if request.Target = "/api/v1/organizations/acme/follow" then
+              ok "{}"
+            else
+              failwith
+                $"unexpected request: {request.Method} {request.Target}")
+
+        let orgProps = orgPropsOf api
+
+        let started, _ =
+          RepoTab.update(
+            orgProps,
+            RepoTab.OrgFetched(Ok orgDetails),
+            RepoTab.initial
+          )
+
+        let following, followCmd =
+          RepoTab.update(orgProps, RepoTab.FollowToggled, started)
+
+        Expect.isTrue
+          following.OrgDetails.Value.IsFollowing
+          "org follow did not flip optimistically"
+
+        Expect.equal
+          following.OrgDetails.Value.FollowersCount
+          (Some 8)
+          "org follower count did not increment"
+
+        let followMsgs = runCmd(1, followCmd)
+
+        Expect.isTrue
+          (api.Requests
+           |> List.exists(fun req ->
+             req.Method = "POST"
+             && req.Target = "/api/v1/organizations/acme/follow"))
+          "POST org follow did not run"
+
+        let failed, _ =
+          RepoTab.update(
+            orgProps,
+            RepoTab.OrgFollowDone(
+              orgDetails,
+              Error(AppError.TransportFailed "offline")
+            ),
+            following
+          )
+
+        Expect.isFalse
+          failed.OrgDetails.Value.IsFollowing
+          "failed org follow did not roll back"
+
+        Expect.equal
+          failed.OrgDetails.Value.FollowersCount
+          (Some 7)
+          "failed org follower count did not roll back"
+
+        let landed =
+          followMsgs
+          |> List.fold
+            (fun acc msg -> RepoTab.update(orgProps, msg, acc) |> fst)
+            following
+
+        let unfollowed, unfollowCmd =
+          RepoTab.update(orgProps, RepoTab.FollowToggled, landed)
+
+        Expect.isFalse
+          unfollowed.OrgDetails.Value.IsFollowing
+          "org unfollow did not flip optimistically"
+
+        Expect.equal
+          unfollowed.OrgDetails.Value.FollowersCount
+          (Some 7)
+          "org follower count did not decrement"
+
+        let _ = runCmd(1, unfollowCmd)
+
+        Expect.isTrue
+          (api.Requests
+           |> List.exists(fun req ->
+             req.Method = "DELETE"
+             && req.Target = "/api/v1/organizations/acme/follow"))
+          "DELETE org unfollow did not run")
+
+    testCase
+      "OrgRepo admins list toggles inline from OrgDetails without HTTP"
+      (fun () ->
+        let orgProps = orgPropsOf unusedHttp
+
+        let loaded, _ =
+          RepoTab.update(
+            orgProps,
+            RepoTab.OrgFetched(Ok orgDetails),
+            RepoTab.initial
+          )
+
+        let opened, openCmd =
+          RepoTab.update(orgProps, RepoTab.ListToggled RepoTab.Admins, loaded)
+
+        openCmd (fun _ -> ()) (fun (_, ex) -> failwith ex.Message)
+
+        Expect.equal
+          opened.List.Kind
+          (Some RepoTab.Admins)
+          "admins list did not open"
+
+        Expect.isFalse opened.List.Loading "admins list should not load"
+        Expect.equal opened.List.Items.Length 1 "admins count"
+
+        Expect.equal
+          opened.List.Items.Head.Handle
+          "octocat"
+          "admin handle mismatch"
+
+        let closed, _ =
+          RepoTab.update(orgProps, RepoTab.ListToggled RepoTab.Admins, opened)
+
+        Expect.equal closed.List.Kind None "admins list did not close"
+        Expect.equal closed.List.Items [] "admins items did not clear")
   ]

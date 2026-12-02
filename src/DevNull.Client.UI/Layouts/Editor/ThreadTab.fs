@@ -71,6 +71,7 @@ type Props<'env
   OnQuote: Commit -> unit
   OnReplyRequested: Commit -> unit
   OnOpenRepo: string -> unit
+  OnOpenOrg: string -> unit
   OnOpenGuild: string -> unit
   OnShared: User -> unit
 }
@@ -248,6 +249,7 @@ module State =
     Surface = EditorCards.Detail
     Now = props.Now
     OnOpenRepo = props.OnOpenRepo
+    OnOpenOrg = props.OnOpenOrg
     OnOpenGuild = props.OnOpenGuild
     OnShared = props.OnShared
   }

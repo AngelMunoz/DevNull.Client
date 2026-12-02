@@ -58,6 +58,7 @@ type Props<'env
   OnReply: Commit -> unit
   OnQuote: Commit -> unit
   OnOpenRepo: string -> unit
+  OnOpenOrg: string -> unit
   OnOpenGuild: string -> unit
   OnShared: User -> unit
 }
@@ -168,6 +169,7 @@ module State =
     Surface = EditorCards.Saved
     Now = props.Now
     OnOpenRepo = props.OnOpenRepo
+    OnOpenOrg = props.OnOpenOrg
     OnOpenGuild = props.OnOpenGuild
     OnShared = ignore
   }
@@ -386,7 +388,7 @@ let queueRow
       let flyout: UserFlyout.Source = {
         Fetch = props.Env.Profiles.Fetch
         OnOpen = props.OnOpenRepo
-        OnOpenOrg = ignore
+        OnOpenOrg = props.OnOpenOrg
         OnOpenGuild = props.OnOpenGuild
         OnOpenTag = ignore
         Cache = props.Env.ImageCache

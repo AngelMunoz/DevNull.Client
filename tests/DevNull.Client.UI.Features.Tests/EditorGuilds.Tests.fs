@@ -84,6 +84,7 @@ let private guildProps(env: TestEnv) : GuildTab.Props<TestEnv> = {
   OnReply = ignore
   OnQuote = ignore
   OnOpenRepo = ignore
+  OnOpenOrg = ignore
   OnShared = ignore
   OnOpenGuild = ignore
   OnStage = ignore

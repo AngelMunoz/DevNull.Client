@@ -68,6 +68,8 @@ type Props<'env
   OnReplyRequested: Commit -> unit
   /// Opens the repository tab of one handle, from the author flyout.
   OnOpenRepo: string -> unit
+  /// Opens an organization's tab from a card or mention.
+  OnOpenOrg: string -> unit
   OnOpenGuild: string -> unit
   /// A share sends its recipient here: the frame opens the chat as a
   /// remote tab. Runs on the UI thread.

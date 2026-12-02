@@ -35,6 +35,9 @@ module TabId =
   /// The identity of one repository tab: its handle.
   val repo: handle: string -> TabId
 
+  /// The identity of one organization tab: its handle.
+  val org: handle: string -> TabId
+
   /// The identity of one term's search results tab.
   val search: term: string -> TabId
 
@@ -69,6 +72,12 @@ module TabId =
   /// Whether this is a repository tab's identity.
   val isRepo: id: TabId -> bool
 
+  /// Whether this is an organization tab's identity.
+  val isOrg: id: TabId -> bool
+
+  /// The handle of an organization tab, when it is one.
+  val orgHandle: id: TabId -> string option
+
   /// Whether this is a search results tab's identity.
   val isSearch: id: TabId -> bool
 
@@ -100,6 +109,9 @@ module EditorTab =
 
   /// One repository tab: ordinary and titled from its handle.
   val repo: id: TabId * handle: string -> EditorTab
+
+  /// One organization tab: ordinary and titled from its handle.
+  val org: id: TabId * handle: string -> EditorTab
 
   /// The guild directory tab: ordinary and titled GUILDS.
   val guilds: EditorTab

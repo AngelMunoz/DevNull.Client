@@ -414,6 +414,7 @@ let threadPropsOf(env: TestEnv) : ThreadTab.Props<TestEnv> = {
   OnReplyRequested = ignore
   OnOpenThread = ignore
   OnOpenRepo = ignore
+  OnOpenOrg = ignore
   OnOpenGuild = ignore
   OnShared = ignore
 }

@@ -129,6 +129,7 @@ let private inspectorProps(env: TestEnv) : Inspector.Props<TestEnv> = {
   OnCheckoutParent = ignore
   OnCheckoutChild = ignore
   OnOpenAuthor = ignore
+  OnOpenOrg = ignore
   OnOpenExternal = ignore
   OnQuote = ignore
   OnClose = ignore

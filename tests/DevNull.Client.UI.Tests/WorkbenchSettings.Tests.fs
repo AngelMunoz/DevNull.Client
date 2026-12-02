@@ -35,6 +35,8 @@ let tests =
         "nope"
         "repository:"
         "repository:two words"
+        "organization:"
+        "organization:two words"
         "guild:"
         "guild:two words"
         "following|"
@@ -62,6 +64,7 @@ let tests =
         "guilds"
         "guild:rust"
         "repository:ana"
+        "organization:devnull"
       ]
 
       for token in tokens do
@@ -102,6 +105,21 @@ let tests =
       Expect.equal
         (WorkbenchSettings.store state)
         ("repository:ana|" + commitId)
+        "the stored handle"
+
+    testCase "an organization ref keeps its parsed handle"
+    <| fun () ->
+      let state = stateOf("organization:@devnull|" + commitId)
+      let orgRef = refOf "organization:devnull"
+
+      Expect.equal (Ref.label orgRef) "@devnull" "the label"
+      Expect.equal (Ref.organization orgRef) (Some "devnull") "the org handle"
+      Expect.isNone (Ref.repository orgRef) "not a user repository"
+      Expect.equal orgRef (Build.organization "devnull") "built ref matches"
+
+      Expect.equal
+        (WorkbenchSettings.store state)
+        ("organization:devnull|" + commitId)
         "the stored handle"
 
     testCase "a guild ref keeps its parsed handle"

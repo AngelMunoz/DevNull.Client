@@ -60,6 +60,7 @@ type Msg =
   | ParentWalked of commitId: string
   | ChildOpened of commitId: string
   | AuthorOpened of handle: string
+  | OrgOpened of handle: string
   | QuoteRequested of Commit
   | ReplyToggled of Commit
   | PollChoiceChanged of Commit * PollOption * chosen: bool
@@ -95,6 +96,7 @@ type Props<'env
   OnCheckoutParent: string -> unit
   OnCheckoutChild: string -> unit
   OnOpenAuthor: string -> unit
+  OnOpenOrg: string -> unit
   OnOpenExternal: string -> unit
   OnQuote: Commit -> unit
   FocusComposer: bool
@@ -428,6 +430,7 @@ let update(props: Props<'env>, msg: Msg, model: Model) : Model * Cmd<Msg> =
     model, Cmd.ofAction(fun () -> props.OnCheckoutChild commitId)
   | AuthorOpened handle ->
     model, Cmd.ofAction(fun () -> props.OnOpenAuthor handle)
+  | OrgOpened handle -> model, Cmd.ofAction(fun () -> props.OnOpenOrg handle)
   | QuoteRequested commit -> model, Cmd.ofAction(fun () -> props.OnQuote commit)
   | ReplyToggled _ when model.FocusComposer -> model, Cmd.none
   | ReplyToggled _ -> { model with FocusComposer = true }, Cmd.none
@@ -596,10 +599,15 @@ let view
         )
 
     Button()
+      .Name("InspectorAuthor")
       .Classes(Theme.name Theme.GhostButton)
       .HorizontalContentAlignment(HorizontalAlignment.Stretch)
       .Content(grid)
-      .OnClickHandler(fun _ _ -> dispatch(AuthorOpened(Author.handle author)))
+      .OnClickHandler(fun _ _ ->
+        if Author.isOrganization author then
+          dispatch(OrgOpened(Author.handle author))
+        else
+          dispatch(AuthorOpened(Author.handle author)))
 
   let close =
     Button()

@@ -15,10 +15,22 @@ open DevNull.Client.Stores
 open DevNull.Client.TranslationCache
 open DevNull.Client.UserSettingsStore
 
+/// Whether the repository home serves a user profile or an organization
+/// profile.
+type RepoKind =
+  | UserRepo
+  | OrgRepo
+
+/// Which feed tab an organization repository home shows.
+type OrgFeed =
+  | Commits
+  | Mentions
+
 /// One people list a repository home opens in the inspector's place.
 type PeopleKind =
   | Followers
   | Following
+  | Admins
 
 /// One open people list: the kind it shows, its loaded rows, its
 /// cursor, whether a read is in flight, and the failure it carries.
@@ -30,19 +42,27 @@ type PeopleList = {
   Cursor: string option
 }
 
-/// The repository home's state: the handle, the profile read and the
-/// viewer's relation to it, the follow call, the user's commits with
-/// their cursor, the open people list, and the clock the rows read
-/// against.
+/// The repository home's state: its kind and handle, the user or
+/// organization read and the viewer's relation to it, the follow call,
+/// the commits and organization mentions with their cursors, the open
+/// people list, and the clock the rows read against.
 type Model = {
+  Kind: RepoKind
   Handle: string
   Loading: bool
   Error: AppError option
   Details: ProfileDetails option
+  Organization: OrganizationProfile option
+  OrgTab: OrgFeed
   Commits: CommitNode list
   CommitsCursor: string option
   CommitsLoading: bool
   CommitsError: AppError option
+  Mentions: CommitNode list
+  MentionsCursor: string option
+  MentionsLoading: bool
+  MentionsLoaded: bool
+  MentionsError: AppError option
   FollowBusy: bool
   FollowError: AppError option
   People: PeopleList option
@@ -50,18 +70,26 @@ type Model = {
   Now: DateTimeOffset
 }
 
-/// The home's messages: the profile and commit reads, the follow call
-/// and its answer, the people lists and their cursors, the open,
-/// reply, quote, and external intents, and the clock.
+/// The home's messages: the user and organization profile reads, the
+/// commits and mentions pages, the organization feed tab switch, the
+/// follow call and its answer, the people lists and their cursors, the
+/// open, reply, quote, and external intents, and the clock.
 type Msg =
   | Shown of Result<ProfileDetails, AppError>
+  | OrganizationShown of Result<OrganizationProfile, AppError>
   | CommitsFetched of Result<Page<CommitNode>, AppError>
   | MoreCommitsRequested
   | CommitsAppended of Result<Page<CommitNode>, AppError>
+  | MentionsFetched of Result<Page<CommitNode>, AppError>
+  | MoreMentionsRequested
+  | MentionsAppended of Result<Page<CommitNode>, AppError>
+  | MoreRequested
+  | OrgFeedSelected of feed: OrgFeed
   | FollowToggled
   | FollowDone of wanted: bool * Result<unit, AppError>
   | FollowersRequested
   | FollowingRequested
+  | AdminsRequested
   | PeopleFetched of kind: PeopleKind * Result<Page<User>, AppError>
   | MorePeopleRequested
   | PeopleAppended of kind: PeopleKind * Result<Page<User>, AppError>
@@ -79,10 +107,10 @@ type Msg =
   | ClockTicked of moment: DateTimeOffset
 
 /// What one repository home needs from its host: the protocol workers,
-/// the signed key file and viewer, the pastéis flag, the image cache,
-/// the clock and zone, and the host's checkout, reply, quote,
-/// external, and repository sinks plus the people-list visibility
-/// report.
+/// the repository kind and handle, the signed key file and viewer, the
+/// pastéis flag, the image cache, the clock and zone, and the host's
+/// checkout, reply, quote, external, and repository sinks plus the
+/// people-list visibility report.
 type Props<'env
   when 'env :> IProvideClock
   and 'env :> IProvideNonceSource
@@ -95,6 +123,7 @@ type Props<'env
   and 'env :> IProvideLogging> = {
   Env: 'env
   Session: SignedInSession option
+  Kind: RepoKind
   Handle: string
   KeyFile: string
   ViewerId: string

@@ -67,6 +67,7 @@ type ThreadChild = {
 }
 
 type RepositoryChild = {
+  Kind: RepositoryHome.RepoKind
   RepositoryHandle: string
   View: RepositoryHome.View
   Handle: IDisposable
@@ -233,6 +234,7 @@ type Msg =
     view: ThreadMode.View *
     handle: IDisposable
   | RepositoryReady of
+    kind: RepositoryHome.RepoKind *
     handle: string *
     view: RepositoryHome.View *
     lifetime: IDisposable
@@ -475,6 +477,7 @@ type ThreadStart = {
 
 [<Struct>]
 type RepositoryStart = {
+  Kind: RepositoryHome.RepoKind
   Handle: string
   Session: SignedInSession option
   KeyFile: string
@@ -568,14 +571,22 @@ let fetchJoinedGuilds
     }
   )
 
+let inline repositoryTargetOf
+  (ref: Ref)
+  : (RepositoryHome.RepoKind * string) option =
+  Ref.repository ref
+  |> Option.map(fun handle -> RepositoryHome.UserRepo, handle)
+  |> Option.orElseWith(fun () ->
+    Ref.organization ref
+    |> Option.map(fun handle -> RepositoryHome.OrgRepo, handle))
+
 let flyoutOf
   (props: Props<'env>, dispatch: Msg -> unit)
   : DevNull.Client.Components.UserFlyout.Source voption =
   ValueSome {
     Fetch = fun handle -> props.Env.Profiles.Fetch handle
     OnOpen = fun handle -> dispatch(RefSelected(Build.repository handle))
-    // The workbench has no organization destination yet.
-    OnOpenOrg = ignore
+    OnOpenOrg = fun handle -> dispatch(RefSelected(Build.organization handle))
     OnOpenGuild = fun handle -> dispatch(RefSelected(Build.guild handle))
     OnOpenTag = fun tag -> dispatch(SearchCommitted tag)
     Cache = props.Env.ImageCache
@@ -647,6 +658,7 @@ let startInspector
     OnCheckoutParent = fun commitId -> dispatch(CheckoutSet(Some commitId))
     OnCheckoutChild = fun commitId -> dispatch(CheckoutSet(Some commitId))
     OnOpenAuthor = fun handle -> dispatch(OpenAuthor handle)
+    OnOpenOrg = fun handle -> dispatch(RefSelected(Build.organization handle))
     OnOpenExternal = fun url -> dispatch(OpenExternal url)
     OnQuote = fun commit -> dispatch(Quote commit)
     FocusComposer = start.FocusComposer
@@ -703,6 +715,7 @@ let startRepository
   let childProps: RepositoryHome.Props<'env> = {
     Env = props.Env
     Session = start.Session
+    Kind = start.Kind
     Handle = start.Handle
     KeyFile = start.KeyFile
     ViewerId = start.ViewerId
@@ -727,6 +740,7 @@ let startRepository
   let handle = new TrackedHandle(rawHandle) :> IDisposable
 
   {
+    Kind = start.Kind
     RepositoryHandle = start.Handle
     View = view
     Handle = handle
@@ -806,6 +820,8 @@ let navFor(props: Props<'env>, dispatch: Msg -> unit) =
 
           if url.StartsWith("/profile/", StringComparison.Ordinal) then
             dispatch(RefSelected(Build.repository(after "/profile/")))
+          elif url.StartsWith("/org/", StringComparison.Ordinal) then
+            dispatch(RefSelected(Build.organization(after "/org/")))
           elif url.StartsWith("/commit/", StringComparison.Ordinal) then
             dispatch(OpenThread(after "/commit/"))
           elif url.StartsWith("/search/", StringComparison.Ordinal) then
@@ -951,7 +967,10 @@ let startRepositoryCmd
     match start with
     | Some start ->
       let child = startRepository(props, dispatch, start)
-      dispatch(RepositoryReady(start.Handle, child.View, child.Handle))
+
+      dispatch(
+        RepositoryReady(start.Kind, start.Handle, child.View, child.Handle)
+      )
     | None -> ())
 
 let startGuildRegistry
@@ -1290,12 +1309,13 @@ let init(props: Props<'env>) : Model * Cmd<Msg> =
   }
 
   let refStart =
-    match Ref.repository selected with
-    | Some handle ->
+    match repositoryTargetOf selected with
+    | Some(kind, handle) ->
       startRepositoryCmd(
         props,
         None,
         Some {
+          Kind = kind
           Handle = handle
           Session = data.Session
           KeyFile = data.KeyFile
@@ -1437,8 +1457,8 @@ let update(props: Props<'env>, msg: Msg, model: Model) : Model * Cmd<Msg> =
       stateCmd(props, ref, model.CheckoutId)
     ]
 
-    match Ref.repository ref with
-    | Some handle ->
+    match repositoryTargetOf ref with
+    | Some(kind, handle) ->
       cleared,
       Cmd.batch [
         yield! common
@@ -1453,6 +1473,7 @@ let update(props: Props<'env>, msg: Msg, model: Model) : Model * Cmd<Msg> =
           props,
           model.Repository |> Option.map _.Handle,
           Some {
+            Kind = kind
             Handle = handle
             Session = data.Session
             KeyFile = data.KeyFile
@@ -2378,8 +2399,8 @@ let update(props: Props<'env>, msg: Msg, model: Model) : Model * Cmd<Msg> =
     else
       handle.Dispose()
       model, Cmd.none
-  | RepositoryReady(handle, view, childHandle) ->
-    if Some handle = Ref.repository model.Selected then
+  | RepositoryReady(kind, handle, view, childHandle) ->
+    if Some(kind, handle) = repositoryTargetOf model.Selected then
       model.Repository |> Option.iter(fun current -> current.Handle.Dispose())
 
       let live =
@@ -2392,6 +2413,7 @@ let update(props: Props<'env>, msg: Msg, model: Model) : Model * Cmd<Msg> =
         model with
             Repository =
               Some {
+                Kind = kind
                 RepositoryHandle = handle
                 View = view
                 Handle = childHandle
@@ -2564,7 +2586,8 @@ let view
 
   let repositoryOpen =
     model
-    |> Observable.map _.Repository.IsSome
+    |> Observable.map(fun current ->
+      current.Repository.IsSome && (repositoryTargetOf current.Selected).IsSome)
     |> Observable.distinctUntilChanged
     |> Slices.share
 

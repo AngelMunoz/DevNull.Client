@@ -7,12 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-02
+
 ### Added
 
 - **Website:** Guilds can be created and edited in the app. The directory's Create a guild button and a paused board's Claim guild action open a form with a live hashtag preview, a description, and an emoji or icon; a guild's moderator gets an Edit guild action with icon removal. Refusals show inline in the app's own words or the server's, and a submission that waits for review says so.
 - **Website:** Hashtags that name an existing guild now render as a guild chip that opens that guild's board — in commit bodies, translations, poll options, scheduled commits, and Remotes messages. Guild boards also show the replies that match the topic beside root commits, each with its reply context and a `View full thread` action that opens the thread it answers.
 - **Website:** Guild boards now offer Join/Leave, Mute/Unmute (revealed while not joined or muted), a Report guild action with a 500-character bounded dialog and confirmation, a clickable member count opening a virtualized members dialog that lists the moderator first with follow/follow-back buttons and Load more paging, and moderator Pin/Unpin board actions on top-level commits that update the pinned slot at once.
 - **Website:** Joined guilds now appear under Your guilds in the sidebar with missed-commit badges (capped at `99+`), opening a joined guild board marks it read and places an unseen divider above the first commit from your previous visit, and commits surfaced from a joined guild on Following display a "because you joined" attribution beside the guild badge.
+- **Workbench:** Joined guilds appear under Tracked guilds with missed-commit badges (capped at `99+`), opening a joined board marks it read and inserts a new-commits divider, Following commits surfaced from a joined guild show a "because you joined" label, scheduled commits render clickable guild chips, and board feeds include matching replies with an Open thread action.
+- **Workbench:** Guilds can now be created, claimed, edited, joined/left, muted/unmuted, and reported (with a 500-character bounded dialog) from the directory and board headers; moderators can Pin/Unpin root commits on their board, and clicking the board's member count opens a virtualized Members drawer in the right-hand inspector listing the moderator first with follow controls and Load more paging.
+- **Editor:** The Explorer shows joined guilds under `GUILDS` as `#<handle>.guild` with missed-commit badges and a `+ new` action, background guild tabs show unread dots, the status bar indicates the active guild board, the Command Palette adds guild actions, opening a joined board marks it read with an unseen divider, the scheduled queue renders clickable guild chips, and board tabs include matching replies with an Open thread action.
+- **Editor:** Guild directory and board tabs support Create, Claim, Edit, Join/Leave, Mute/Unmute, Report, and moderator Pin/Unpin actions (logged to the Output panel), and an inline collapsible Members panel inside each guild tab lists the moderator first with follow controls and Load more paging.
+- **Workbench & Editor:** Opening an organization from commit cards, author headers, search results, hover cards, mentions, or member lists now opens its organization page (square avatar, follower count and follow toggle, admins list, and Commits/Mentions feeds) instead of attempting to load a user profile.
 - **Windows:** Native ARM64 builds now ship alongside x64 releases, and Scoop installs the matching native build automatically on ARM64 devices.
 
 ## [0.18.1] - 2026-11-22

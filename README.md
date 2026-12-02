@@ -19,8 +19,7 @@ the SHA-256 it carries before installing, and `scoop update` picks up each
 new release from the same URL. Scoop installs the native `win-x64` or
 `win-arm64` build automatically, depending on the device. Pre-release
 builds never ride the channel; install one by its exact release URL
-instead. Once installed, `devnull` starts the app from any terminal (from
-the next release on).
+instead. Once installed, `devnull` starts the app from any terminal.
 
 ## Installing on Linux
 
@@ -37,30 +36,40 @@ theme.
 
 ## What it is
 
-- One window: a sidebar with the unread count, a reading column with
-  the commit log, notifications, saved commits, profiles, and
-  settings; a tray icon; a dark theme that follows the site's tokens.
+- Three layouts in one window — **Website** (default), **Workbench**,
+  and **Editor** — switched live from Settings: feeds, threads, guilds,
+  organizations, Remotes (DMs with voice notes and reactions), scheduled
+  commits, translations, notifications, saved commits, profiles, a tray
+  icon, and a dark theme that follows the site's tokens.
 - The UI is written in code with NXUI (no XAML). Routing runs on
   Navs.Avalonia. Page state runs on
   [MVUish.Avalonia](https://www.nuget.org/packages/MVUish.Avalonia):
   Model-View-Update over observables, with keyed subscriptions for
   everything that arrives from outside (the clock, the session, the
   settings store).
-- `DevNull.Client.Core` carries the protocol layer (the signed JSON
-  API and the plain-text CLI routes); the Avalonia app consumes it and
-  never speaks HTTP itself.
+- `DevNull.Client.Core` carries the protocol layer (the signed JSON API
+  and the plain-text CLI routes), `DevNull.Client.UI` carries the shared
+  Avalonia client, and platform heads (`DevNull.Client.Windows`,
+  `DevNull.Client.Linux`, `DevNull.Client.Mac`) provide native OS
+  services while shipping the same `DevNull.Client` executable.
 
 ## Building and running
 
+Requires the .NET 11 SDK.
+
 - `dotnet build DevNull.Client.slnx` — must end with zero errors and
   zero warnings.
-- `dotnet run --project src/DevNull.Client` — opens the window
-  against the real dev-null.sh.
+- Run the head for your OS against `dev-null.sh`:
+  - `dotnet run --project src/DevNull.Client.Windows`
+  - `dotnet run --project src/DevNull.Client.Linux`
+  - `dotnet run --project src/DevNull.Client.Mac`
 - `dotnet run --project tests/DevNull.Client.Core.Tests` — protocol
   suite (Expecto; no network, no disk, no processes).
 - `dotnet run --project tests/DevNull.Client.UI.Tests` — headless UI
-  suite over the real shell, routes, and pages, every request answered
-  by a fake API.
+  suite over the real shell, routes, and pages, answered by a fake API.
+  Sibling suites cover features (`UI.Features.Tests`), Remotes
+  (`UI.Remotes.Tests`), and snapshots (`UI.Snapshots.Tests`); see
+  `tests/README.md`.
 - `dotnet fantomas .` — formats every F# file
   (`dotnet tool restore` first).
 
@@ -101,6 +110,7 @@ key, and the settings live in `~/Library/Application Support/DevNull`
 (the standard `LocalApplicationData` folder) and are shared with the
 Debug build: after this one login,
 `dotnet run --project src/DevNull.Client.Mac` starts signed in.
+
 ## Going deeper
 
 - `AGENTS.md` — the architecture map and the working rules for this

@@ -46,8 +46,9 @@ type View = {
 }
 
 /// What staging needs from the host: the composer's environment and
-/// session, and the host's toggle, draft, post, schedule, and
-/// quote-clear callbacks.
+/// session, the hover-card and link edges the queued bodies share, and
+/// the host's toggle, draft, post, schedule, and quote-clear
+/// callbacks.
 type Props<'env
   when 'env :> IProvideClock
   and 'env :> IProvideNonceSource
@@ -60,6 +61,8 @@ type Props<'env
   and 'env :> IProvideLogging> = {
   Env: 'env
   Session: SignedInSession option
+  Flyout: DevNull.Client.Components.UserFlyout.Source voption
+  OnOpenExternal: (string -> unit) voption
   OnToggle: unit -> unit
   OnDraftChanged: string -> unit
   OnPosted: Commit -> unit

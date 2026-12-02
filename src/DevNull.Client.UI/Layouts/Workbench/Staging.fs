@@ -58,6 +58,8 @@ type Props<'env
   and 'env :> IProvideLogging> = {
   Env: 'env
   Session: SignedInSession option
+  Flyout: DevNull.Client.Components.UserFlyout.Source voption
+  OnOpenExternal: (string -> unit) voption
   OnToggle: unit -> unit
   OnDraftChanged: string -> unit
   OnPosted: Commit -> unit
@@ -109,9 +111,6 @@ let queueStatus(entry: ScheduledCommit) =
   | SubmittedAs _ -> "Submitted"
   | CommitDeleted -> "Deleted"
 
-let queueBody(entry: ScheduledCommit) =
-  entry.Body |> Option.defaultValue "(the body is hidden after submission)"
-
 let queueNote(current: View) =
   match current.Queue.Error with
   | Some error -> "The queue could not be read: " + describe error
@@ -122,23 +121,52 @@ let queueNote(current: View) =
     $"Showing {List.length current.Queue.Items} of {current.Queue.Total} queued commits."
   | None -> ""
 
-let queueRow(entry: ScheduledCommit) : Control =
-  Border()
-    .Classes(Theme.name Theme.Hairline)
-    .BorderThickness(Thickness(0.0, 0.0, 0.0, 1.0))
-    .Padding(Thickness(0.0, 6.0, 0.0, 6.0))
-    .Child(
-      StackPanel()
-        .Spacing(2.0)
-        .Children(
-          TextBlock()
-            .Classes(Theme.name Theme.Mono, Theme.name Theme.Muted)
-            .Text($"{queueStatus entry} · {queueMoment entry}"),
-          TextBlock().TextWrapping(TextWrapping.Wrap).Text(queueBody entry)
-        )
-    )
+let queueBody(props: Props<'env>, entry: ScheduledCommit) : Control =
+  match entry.Body with
+  | Some text ->
+    let segments =
+      if entry.BodySegments.IsEmpty then
+        [ TextSegment text ]
+      else
+        entry.BodySegments
 
-let queue(model: IObservable<View>) : Control =
+    CommitCard.body(
+      {
+        Flyout = props.Flyout
+        Tone = CommitCard.Accent
+        Mentions = []
+        OnOpenExternal = props.OnOpenExternal
+        Guilds = entry.GuildMentions
+      },
+      text,
+      segments
+    )
+  | None ->
+    TextBlock()
+      .Classes(Theme.name Theme.Muted)
+      .TextWrapping(TextWrapping.Wrap)
+      .Text("(the body is hidden after submission)")
+
+let queueRow(props: Props<'env>, entry: ScheduledCommit) : Control =
+  if isNull(box entry) then
+    Panel()
+  else
+    Border()
+      .Classes(Theme.name Theme.Hairline)
+      .BorderThickness(Thickness(0.0, 0.0, 0.0, 1.0))
+      .Padding(Thickness(0.0, 6.0, 0.0, 6.0))
+      .Child(
+        StackPanel()
+          .Spacing(2.0)
+          .Children(
+            TextBlock()
+              .Classes(Theme.name Theme.Mono, Theme.name Theme.Muted)
+              .Text($"{queueStatus entry} · {queueMoment entry}"),
+            queueBody(props, entry)
+          )
+      )
+
+let queue(props: Props<'env>, model: IObservable<View>) : Control =
   let header =
     StackPanel()
       .Spacing(2.0)
@@ -157,7 +185,7 @@ let queue(model: IObservable<View>) : Control =
     Header = ValueSome header
     Items = model |> Observable.map _.Queue.Items |> Slices.gateByRef
     KeyOf = fun entry -> entry.Id
-    Row = queueRow
+    Row = fun entry -> queueRow(props, entry)
     Footer = ValueNone
     HasMore = Observable.single false
     ScrollTo = ValueNone
@@ -253,7 +281,7 @@ let composerFor
   | None -> editor
 
 let openArea(props: Props<'env>, model: IObservable<View>) : Control =
-  let queueView = queue model
+  let queueView = queue(props, model)
 
   let composer =
     ContentControl()

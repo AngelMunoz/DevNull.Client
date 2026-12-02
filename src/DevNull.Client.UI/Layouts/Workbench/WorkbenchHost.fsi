@@ -69,13 +69,16 @@ type NotificationsChild = { View: Control; Handle: IDisposable }
 /// it.
 type GuildRegistryChild = { View: Control; Handle: IDisposable }
 
-/// One live guild board home: the handle it shows, its root view, the
-/// handle that ends it, and the named refresh inlet a post uses.
+/// One live guild board home: the handle it shows, its center and
+/// members-drawer views, the handle that ends it, the named refresh
+/// inlet a post uses, and the hook that pushes fresh joined-guild
+/// watermarks into the running child.
 type GuildChild = {
   GuildHandle: string
-  View: Control
+  View: GuildHome.View
   Handle: IDisposable
   Refresh: unit -> unit
+  SetJoined: JoinedGuild list -> unit
 }
 
 /// One live remotes mount: the shared inbox and thread controls, and
@@ -103,9 +106,10 @@ type SearchChild = {
 /// The host's state: the selected ref and checkout, the per-ref
 /// places, the staging flag and state, the open thread, the open
 /// repository home and its people list, the notifications center, the
-/// guild registry and the open guild board with its reported row, the
-/// search surfaces, the status bar's handle and fetch time, the
-/// counts, the fold, the clock, and the live child programs.
+/// guild registry, the open guild board with its members drawer,
+/// reported row, joined guilds, and modals, the search surfaces, the
+/// status bar's handle and fetch time, the counts, the fold, the
+/// clock, and the live child programs.
 type Model = {
   Selected: Ref
   CheckoutId: string option
@@ -119,9 +123,13 @@ type Model = {
   Notifications: NotificationsChild option
   GuildRegistry: GuildRegistryChild option
   Guild: GuildChild option
+  GuildMembersOpen: bool
   /// The guild row the open board child reported: the staging
   /// composer's picker rows and the paused fact the aim reads.
   GuildRow: Guild option
+  JoinedGuilds: JoinedGuild list
+  GuildFormOpen: GuildFormDialog.FormMode option
+  GuildReportOpen: string option
   SearchPalette: SearchPaletteChild option
   Search: SearchChild option
   SearchTerm: string option
@@ -166,9 +174,9 @@ type Model = {
 /// post, schedule, and queue messages, the open thread and its back
 /// request, the repository home and its people-list report, the
 /// notifications, guild, and search surfaces, the guild board's
-/// report and stage request, the fold, the clock and session, the
-/// history place report, and the host's open, external, and quote
-/// requests.
+/// report, members drawer, joined-guild tracking, form/report modals,
+/// and stage request, the fold, the clock and session, the history
+/// place report, and the host's open, external, and quote requests.
 [<NoComparison>]
 type Msg =
   | RefSelected of ref: Ref
@@ -202,11 +210,22 @@ type Msg =
   | GuildRegistryStopped
   | GuildReady of
     handle: string *
-    view: Control *
+    view: GuildHome.View *
     refresh: (unit -> unit) *
+    setJoined: (JoinedGuild list -> unit) *
     lifetime: IDisposable
   | GuildStopped
   | GuildReported of report: GuildHome.Report
+  | GuildMembersChanged of open': bool
+  | JoinedGuildsRequested
+  | JoinedGuildsFetched of Result<JoinedGuild list, AppError>
+  | GuildMissedCleared of handle: string
+  | GuildFormOpened of mode: GuildFormDialog.FormMode
+  | GuildFormClosed
+  | GuildFormSaved of guild: Guild
+  | GuildFormPending of message: string
+  | GuildReportOpened of handle: string
+  | GuildReportClosed
   | StageToGuild of handle: string
   | RemotesReady of mount: RemotesMount.Mount * handle: IDisposable
   | RemotesStopped

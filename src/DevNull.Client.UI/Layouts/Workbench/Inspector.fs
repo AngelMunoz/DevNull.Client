@@ -514,7 +514,7 @@ let view
     PollChoices = polls
     Dense = true
     Images = props.Images
-    Flyout = actions |> Option.map _.Flyout |> Option.defaultValue ValueNone
+    Flyout = actions |> Option.map _.Flyout |> Option.defaultValue props.Flyout
     Pin = ValueNone
     Star = slot(fun commit -> dispatch(StarToggled commit))
     Stars = ValueNone

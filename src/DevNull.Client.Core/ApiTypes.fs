@@ -2134,19 +2134,25 @@ let joinedGuildDecoder
   : Result<JoinedGuild, JDeck.DecodeError> = decode {
   let! handle = Required.Property.get ("handle", Required.string) element
   let! name = Required.Property.get ("name", Required.string) element
-  let! emoji = Required.Property.get ("emoji", Required.string) element
+
+  let! emoji =
+    Optional.Property.get ("emoji", Optional.string) element
+    |> Result.map(Option.flatten >> Option.defaultValue "")
 
   let! iconUrl =
     Optional.Property.get ("icon_url", Optional.string) element
     |> Result.map Option.flatten
 
   let! missedCommits =
-    Required.Property.get ("missed_commits", Required.int) element
+    Optional.Property.get ("missed_commits", Optional.int) element
+    |> Result.map(Option.flatten >> Option.defaultValue 0)
 
   let! readFrom =
     Required.Property.get ("read_from", Required.dateTimeOffset) element
 
-  let! htmlUrl = Required.Property.get ("html_url", Required.string) element
+  let! htmlUrl =
+    Optional.Property.get ("html_url", Optional.string) element
+    |> Result.map(Option.flatten >> Option.defaultValue "")
 
   return {
     Handle = handle

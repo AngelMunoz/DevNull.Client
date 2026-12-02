@@ -4430,4 +4430,19 @@ let guildApiTests =
             joinedGuilds
             "present, null, omitted"
         | Error failure -> failtestf "%A" failure)
+
+    testCase
+      "joinedGuildDecoder tolerates missing or null optional presentation fields"
+      (fun () ->
+        let sparse =
+          """{"data":[{"handle":"rust","name":"Rust","emoji":null,"icon_url":null,"read_from":"2026-04-11T08:00:00Z"}]}"""
+
+        match Guilds.decodeJoined sparse with
+        | Ok [ guild ] ->
+          Expect.equal "rust" guild.Handle "handle"
+          Expect.equal "" guild.Emoji "null emoji defaults empty"
+          Expect.equal 0 guild.MissedCommits "missing missed defaults zero"
+          Expect.equal "" guild.HtmlUrl "missing html_url defaults empty"
+        | Ok other -> failtestf "expected one guild: %A" other
+        | Error failure -> failtestf "%A" failure)
   ]
